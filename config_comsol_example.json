@@ -1,0 +1,28 @@
+{
+  "strategy": {
+    "method": "genetic",
+    "max_generations": 20,
+    "population_size": 12,
+    "crossover_prob": 0.8,
+    "mutation_prob": 0.1,
+    "tournament_size": 3,
+    "elite_count": 2,
+    "epsilon": 1e-6,
+    "max_stagnant_epochs": 10
+  },
+  "parameters": {
+    "names": ["c1", "c2", "c3"],
+    "mins": [0.004, 0.018, 0.005],
+    "maxs": [0.012, 0.026, 0.025]
+  },
+  "comsol": {
+    "file": "model.mph",
+    "method_call": "target_function",
+    "work_dir": "work_dir",
+    "silent_output": false
+  },
+  "output": {
+    "cache_file": "comsol_cache.json",
+    "results_file": "work_dir/comsol_results.json"
+  }
+}

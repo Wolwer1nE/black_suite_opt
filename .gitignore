@@ -1,0 +1,30 @@
+# Рабочие каталоги решателей и результаты расчётов
+work_dir/
+
+# Результаты и кэши оптимизации
+*_results.json
+*_cache.json
+optimization_cache*.json
+
+# Служебные файлы ANSYS
+*.rst
+*.full
+*.mode
+*.mlv
+*.esav
+*.db
+*.osav
+*.DSP
+*.stat
+*.err
+*.out
+*.log
+
+# Модели COMSOL (.mph) в репозиторий не включаются
+*.mph
+*.mph.status
+*.mph.recovery
+
+# Системные файлы
+.DS_Store
+Thumbs.db

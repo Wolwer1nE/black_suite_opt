@@ -1,0 +1,38 @@
+{
+  "strategy": {
+    "method": "genetic",
+    "max_generations": 20,
+    "population_size": 16,
+    "crossover_prob": 0.8,
+    "mutation_prob": 0.1,
+    "tournament_size": 3,
+    "elite_count": 2,
+    "epsilon": 1e-8,
+    "max_stagnant_epochs": 12
+  },
+  "parameters": {
+    "names": ["HPIEZO", "HPLATE", "LPIEZO2", "LPLATE2INC", "WTOTAL2"],
+    "mins": [0.001, 0.001, 0.05, 0.01, 0.01],
+    "maxs": [0.004, 0.004, 0.2, 0.05, 0.06]
+  },
+  "solver": {
+    "type": "ansys",
+    "ansys": {
+      "template": "data/ansys/Trimorph_M_H.inp",
+      "work_root": "work_dir/ansys_runs",
+      "workers": 4,
+      "np": 1,
+      "timeout": 300,
+      "keep_artifacts": false,
+      "metrics_csv": "work_dir/trimorph_metrics.csv",
+      "objective": {
+        "fr1_bounds": [150.0, 1000.0],
+        "fr1_penalty": 20.0
+      }
+    }
+  },
+  "output": {
+    "cache_file": "ansys_cache.json",
+    "results_file": "work_dir/trimorph_results.json"
+  }
+}
