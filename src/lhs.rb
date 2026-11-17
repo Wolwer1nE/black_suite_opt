@@ -1,23 +1,22 @@
-# Добавляет реализацию Latin Hypercube Sampling (LHS).
-# Модуль предоставляет метод LHS.sample(n, dims, lower_bounds=0.0, upper_bounds=1.0, rng: Random.new)
-# Примеры:
-#   LHS.sample(5, 3) # 5 точек в 3D в диапазоне [0,1]
+# The module provides the LHS.sample(n, dims, lower_bounds=0.0, upper_bounds=1.0, rng: Random.new) method
+# Examples:
+#   LHS.sample(5, 3) # 5 points in 3D within [0,1]
 #   LHS.sample(10, 2, [0, -5], [1, 5])
-#   LHS.sample(4, 1, 10, 20) # 4 точек в 1D в диапазоне [10,20]
+#   LHS.sample(4, 1, 10, 20) # 4 points in 1D within [10,20]
 
 module LHS
-  # Выполняет Latin Hypercube Sampling.
-  # n - количество точек (Integer > 0)
-  # dims - число измерений (Integer > 0)
-  # lower_bounds, upper_bounds - либо числа (скаляр), либо массивы длины dims
-  # rng: можно передать объект Random (например Random.new(seed)) для детерминизма
-  # Возвращает массив из n массивов длины dims.
+  # Performs Latin Hypercube Sampling.
+  # n - number of points (Integer > 0)
+  # dims - number of dimensions (Integer > 0)
+  # lower_bounds, upper_bounds - either numbers (scalars) or arrays of length dims
+  # rng: an optional Random object (e.g. Random.new(seed)) for determinism
+  # Returns an array of n arrays of length dims.
   def self.sample(n, dims = nil, lower_bounds = 0.0, upper_bounds = 1.0, rng: nil)
     raise ArgumentError, "n must be positive Integer" unless n.is_a?(Integer) && n > 0
 
     rng = rng || Random.new
 
-    # Если dims не указан, попытаться вывести из размеров нижних/верхних границ
+    # If dims is omitted, try to infer it from the size of the lower/upper bounds
     if dims.nil?
       if lower_bounds.is_a?(Array)
         dims = lower_bounds.length
@@ -30,7 +29,7 @@ module LHS
 
     raise ArgumentError, "dims must be positive Integer" unless dims.is_a?(Integer) && dims > 0
 
-    # Нормализуем bounds к массивам длины dims
+    # Normalize bounds to arrays of length dims
     lower = if lower_bounds.is_a?(Array)
               raise ArgumentError, "lower_bounds length mismatch with dims" unless lower_bounds.length == dims
               lower_bounds.map(&:to_f)
@@ -49,8 +48,8 @@ module LHS
       raise ArgumentError, "upper_bounds[#{i}] must be > lower_bounds[#{i}]" unless upper[i] > lower[i]
     end
 
-    # Для каждого измерения создаём n интервалов и равномерно внутри них случайные точки, затем перемешиваем
-    # Создаём матрицу n x dims
+    # For each dimension create n strata, put a random point uniformly inside each, then shuffle
+    # Create an n x dims matrix
     samples = Array.new(n) { Array.new(dims, 0.0) }
 
     dims.times do |d|
@@ -69,7 +68,7 @@ module LHS
   end
 end
 
-# CLI: запуск из командной строки
+# CLI: command-line entry point
 if __FILE__ == $0
   require 'optparse'
   require 'json'

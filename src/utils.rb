@@ -11,8 +11,8 @@ module Utils
     temp_dirs
   end
 
-  # JSON не умеет сериализовать NaN/Infinity, а fitness нерассчитанных точек
-  # равна Float::INFINITY. Такие значения заменяются на nil.
+  # JSON cannot serialize NaN/Infinity, while the fitness of unevaluated points
+  # is Float::INFINITY. Such values are replaced with nil.
   def self.json_safe(value)
     case value
     when Float

@@ -5,22 +5,33 @@ require 'csv'
 require_relative 'solver'
 require_relative '../simple_logger'
 
-# Решатель на базе ANSYS MAPDL в пакетном режиме (-b).
+# Solver built on ANSYS MAPDL in batch mode (-b).
 #
-# Работает по тому же файловому протоколу, что и COMSOL-решатель, но вместо
-# .mph использует APDL-шаблон: значения параметров подставляются в строки
-# присваивания (`HPIEZO=2e-3` и т.п.), затем модель считается в отдельной
-# рабочей директории. Результаты (FR1, UZMAX) читаются из файла, который
-# формирует сам APDL-код через `/OUTPUT,F_R,res`.
+# Uses the same file protocol as the COMSOL solver, but instead of a .mph model
+# it works with an APDL template: parameter values are substituted into the
+# assignment lines (e.g. `HPIEZO=2e-3`), then the model is solved in a separate
+# working directory. Every `LABEL= value` pair the APDL code writes through
+# `/OUTPUT,F_R,res` (including the `|LABEL|= value` form) is parsed, and
+# `solver.ansys.objective` selects which labels form the objective and the
+# constraints, so metric names are fully up to the template.
 #
-# Несколько экземпляров MAPDL запускаются параллельно, каждый в своём слоте:
-# параметр `workers` задаёт число одновременных процессов, `np` — число
-# вычислительных потоков внутри каждого процесса (ключ `-np`).
+# Several MAPDL instances run in parallel, each in its own slot: the `workers`
+# parameter sets the number of concurrent processes, `np` - the number of
+# compute threads inside each process (the `-np` switch).
 class AnsysSolver < Solver
   DEFAULT_TIMEOUT = 300
   MAX_ATTEMPTS = 2
+  DEFAULT_OBJECTIVE_METRIC = 'UZMAX'
+  DEFAULT_OBJECTIVE_DIRECTION = :maximize
+  DEFAULT_CONSTRAINT_PENALTY = 20.0
+  DIRECTIONS = {
+    'max' => :maximize, 'maximize' => :maximize,
+    'min' => :minimize, 'minimize' => :minimize
+  }.freeze
+  # A `LABEL= value` pair of the result file; `LABEL` may be wrapped in `|...|`.
+  METRIC_PATTERN = /([A-Za-z_][A-Za-z0-9_]*)\|?\s*=\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][-+]?\d+)?)/
 
-  attr_reader :metrics_path
+  attr_reader :metrics_path, :objective_metric, :objective_direction, :constraints
 
   def initialize(config, logger: SimpleLogger.new)
     @config = config
@@ -29,7 +40,7 @@ class AnsysSolver < Solver
     @names = config.parameter_names
 
     @template_path = @options['template'] ||
-                     raise(ArgumentError, "Не задан solver.ansys.template в конфигурации")
+                     raise(ArgumentError, "solver.ansys.template is not set in the configuration")
     @work_root = @options['work_root'] || File.join('work_dir', 'ansys_runs')
     @workers = [(@options['workers'] || 1).to_i, 1].max
     @np = [(@options['np'] || 1).to_i, 1].max
@@ -41,6 +52,11 @@ class AnsysSolver < Solver
     @metrics_path = @options['metrics_csv']
     @result_file = @options['result_file']
 
+    @objective_metric = parse_objective_metric(@objective)
+    @objective_direction = parse_objective_direction(@objective)
+    @constraints = parse_constraints(@objective)
+    @extra_metrics = Array(@options['metrics']).map { |name| name.to_s.strip }.reject(&:empty?)
+
     @template = File.binread(@template_path)
     @result_file ||= detect_result_file(@template)
     @records = {}
@@ -49,6 +65,26 @@ class AnsysSolver < Solver
 
     FileUtils.mkdir_p(@work_root)
     validate_template!
+    warn_about_unknown_metric_labels
+  end
+
+  # Labels that must be present in the result file for a run to count as valid.
+  def required_metrics
+    ([@objective_metric] + @constraints.map { |constraint| constraint[:metric] }).uniq
+  end
+
+  # Labels reported in the metrics CSV and the results JSON: the objective, the
+  # constraints and anything listed in `solver.ansys.metrics`.
+  def reported_metrics
+    (required_metrics + @extra_metrics).uniq
+  end
+
+  # Case-insensitive lookup of a metric label in a parsed result hash.
+  def metric_value(metrics, name)
+    return nil if metrics.nil?
+
+    key = metrics.keys.find { |metric_name| metric_name.casecmp?(name) }
+    key.nil? ? nil : metrics[key]
   end
 
   def evaluate_batch(candidates)
@@ -59,8 +95,8 @@ class AnsysSolver < Solver
     fitness = []
     failed = 0
 
-    # Крупные батчи (сотни точек) режутся на куски: метрики пишутся после
-    # каждого куска, поэтому один зависший расчёт не обнуляет весь прогресс.
+    # Large batches (hundreds of points) are split into chunks: metrics are
+    # written after each chunk, so a single stuck run does not wipe out all the progress.
     candidates.each_slice(chunk_size) do |slice|
       records = run_batch(slice)
       append_metrics(records)
@@ -69,18 +105,18 @@ class AnsysSolver < Solver
     end
 
     @logger.log(
-      "ANSYS: #{candidates.size} точек за #{(Time.now - started).round(1)} с" \
-      "#{failed.positive? ? ", ошибок: #{failed}" : ''}"
+      "ANSYS: #{candidates.size} points in #{(Time.now - started).round(1)} s" \
+      "#{failed.positive? ? ", errors: #{failed}" : ''}"
     )
 
     fitness
   end
 
   def description
-    "ansys (MAPDL: #{@workers} процессов × #{@np} поток(ов))"
+    "ansys (MAPDL: #{@workers} processes x #{@np} thread(s))"
   end
 
-  # Метрики последнего расчёта конкретной точки (FR1, UZMAX, ...).
+  # Metrics of the last run for a specific point (nil when the run failed).
   def metrics_for(values)
     @records[cache_key(values)]
   end
@@ -99,7 +135,7 @@ class AnsysSolver < Solver
     return found.tr('\\', '/') if found
 
     raise ArgumentError,
-          'не найден MAPDL.exe; укажите путь в solver.ansys.ansys_exe или в переменной ANSYS_MAPDL_EXE'
+          'MAPDL.exe not found; set solver.ansys.ansys_exe or the ANSYS_MAPDL_EXE environment variable'
   end
 
   private
@@ -109,7 +145,7 @@ class AnsysSolver < Solver
     return if missing.empty?
 
     raise ArgumentError,
-          "в шаблоне #{@template_path} не найдены параметры: #{missing.join(', ')}"
+          "parameters not found in template #{@template_path}: #{missing.join(', ')}"
   end
 
   def template_assigns?(name)
@@ -120,6 +156,81 @@ class AnsysSolver < Solver
       key, eq, = code.partition('=')
       eq == '=' && utf8(key.strip) == name
     end
+  end
+
+  # Labels can be renamed freely, so a typo in the configuration would only show
+  # up as failed runs much later; warn about it as early as possible.
+  def warn_about_unknown_metric_labels
+    missing = reported_metrics.reject { |name| template_mentions_metric?(name) }
+    return if missing.empty?
+
+    @logger.log("ANSYS: warning - the template has no labels #{missing.join(', ')}; " \
+                'check solver.ansys.objective.metric, constraints and metrics')
+  end
+
+  def template_mentions_metric?(name)
+    @template.downcase.include?("#{name.downcase}=".b)
+  end
+
+  def parse_objective_metric(objective)
+    name = objective['metric'].to_s.strip
+    name.empty? ? DEFAULT_OBJECTIVE_METRIC : name
+  end
+
+  def parse_objective_direction(objective)
+    raw = objective['direction'].to_s.strip.downcase
+    return DEFAULT_OBJECTIVE_DIRECTION if raw.empty?
+
+    DIRECTIONS.fetch(raw) do
+      raise ArgumentError,
+            "solver.ansys.objective.direction = #{objective['direction'].inspect}: " \
+            'expected "maximize" or "minimize"'
+    end
+  end
+
+  def parse_constraints(objective)
+    reject_legacy_objective!(objective)
+
+    items = objective['constraints']
+    return [] if items.nil?
+
+    raise ArgumentError, 'solver.ansys.objective.constraints must be an array' unless items.is_a?(Array)
+
+    items.map { |item| build_constraint(item) }
+  end
+
+  # The old `fr1_bounds` + `fr1_penalty` pair is gone; silently ignoring it would
+  # drop the constraint and change the objective without any sign of a problem.
+  def reject_legacy_objective!(objective)
+    legacy = %w[fr1_bounds fr1_penalty].select { |key| objective.key?(key) }
+    return if legacy.empty?
+
+    raise ArgumentError,
+          "solver.ansys.objective.#{legacy.first} is no longer supported; " \
+          'declare constraints in solver.ansys.objective.constraints ' \
+          '(e.g. [{"metric": "FR1", "bounds": [150.0, 1000.0], "penalty": 20.0}])'
+  end
+
+  def build_constraint(item)
+    unless item.is_a?(Hash)
+      raise ArgumentError, 'solver.ansys.objective.constraints entries must be objects'
+    end
+
+    metric = item['metric'].to_s.strip
+    raise ArgumentError, 'constraint has no metric' if metric.empty?
+
+    bounds = item['bounds']
+    unless bounds.is_a?(Array) && bounds.length == 2
+      raise ArgumentError, "constraint #{metric}: bounds must be an array [lo, hi]"
+    end
+
+    lo, hi = bounds.map { |value| value.nil? ? nil : value.to_f }
+    raise ArgumentError, "constraint #{metric}: at least one bound is required" if lo.nil? && hi.nil?
+
+    penalty = (item['penalty'].nil? ? DEFAULT_CONSTRAINT_PENALTY : item['penalty']).to_f
+    raise ArgumentError, "constraint #{metric}: penalty cannot be negative" if penalty.negative?
+
+    { metric: metric, lo: lo, hi: hi, penalty: penalty }
   end
 
   def detect_result_file(template)
@@ -134,7 +245,7 @@ class AnsysSolver < Solver
       return "#{value}.res" unless value.empty?
     end
 
-    raise ArgumentError, 'не удалось определить имя файла результатов (F_R) в шаблоне'
+    raise ArgumentError, 'could not determine the result file name (F_R) in the template'
   end
 
   def run_batch(candidates)
@@ -171,8 +282,8 @@ class AnsysSolver < Solver
   def run_one(slot, candidate, attempt: 1)
     values = @names.zip(candidate).to_h
     run_id = next_run_id
-    # Каждый расчёт — в своей каталоге: MAPDL держит входной файл открытым, и
-    # перезапись run.inp в занятом слоте даёт EACCES.
+    # Every run uses its own directory: MAPDL keeps the input file open, and
+    # rewriting run.inp in a busy slot results in EACCES.
     dir = File.join(slot, "run_#{run_id}")
     FileUtils.mkdir_p(dir)
     input_name = 'run.inp'
@@ -182,31 +293,41 @@ class AnsysSolver < Solver
     executed = execute(dir, input_name)
     elapsed = Time.now - started
 
-    metrics = executed ? parse_result(File.join(dir, @result_file)) : nil
+    parsed = executed ? parse_result(File.join(dir, @result_file)) : nil
     cleanup_run_dir(dir)
+
+    metrics = parsed && select_metrics(parsed)
+    missing = metrics.nil? ? [] : required_metrics.reject { |name| metric_value(metrics, name) }
 
     record = {
       run_id: run_id,
       values: candidate,
       elapsed: elapsed,
-      ok: !metrics.nil?
+      ok: !metrics.nil? && missing.empty?
     }
 
-    if metrics
+    if record[:ok]
+      record[:metrics] = metrics
+      record[:feasible] = feasible?(metrics)
       record[:fitness] = fitness_for(metrics)
-      record.merge!(metrics)
       @records[cache_key(candidate)] = record
       return record
     end
 
+    unless missing.empty?
+      @logger.log("ANSYS: run_id=#{run_id} result is missing metrics #{missing.join(', ')} " \
+                  "(found: #{parsed.keys.join(', ')})")
+    end
+
     if attempt < MAX_ATTEMPTS
-      @logger.log("ANSYS: повтор расчёта run_id=#{run_id} (попытка #{attempt + 1})")
+      @logger.log("ANSYS: retrying run_id=#{run_id} (attempt #{attempt + 1})")
       return run_one(slot, candidate, attempt: attempt + 1)
     end
 
     record[:fitness] = Float::INFINITY
+    record[:feasible] = false
     @records[cache_key(candidate)] = record
-    @logger.log("ANSYS: расчёт не дал результата (#{dir}), run_id=#{run_id}")
+    @logger.log("ANSYS: run produced no result (#{dir}), run_id=#{run_id}")
     record
   end
 
@@ -225,7 +346,7 @@ class AnsysSolver < Solver
       return status.success? if status
 
       if Time.now > deadline
-        @logger.log("ANSYS: превышен таймаут #{@timeout} с, процесс остановлен (#{dir})")
+        @logger.log("ANSYS: timeout of #{@timeout} s exceeded, process stopped (#{dir})")
         terminate(pid)
         return false
       end
@@ -233,7 +354,7 @@ class AnsysSolver < Solver
       sleep 0.2
     end
   rescue SystemCallError => e
-    @logger.log("ANSYS: не удалось запустить MAPDL: #{e.message}")
+    @logger.log("ANSYS: failed to start MAPDL: #{e.message}")
     false
   end
 
@@ -249,8 +370,8 @@ class AnsysSolver < Solver
     reap(pid)
   end
 
-  # Дожидаемся завершения убитого процесса, иначе его файлы остаются
-  # заблокированными и следующий расчёт в том же каталоге получит EACCES.
+  # Wait for the killed process to finish, otherwise its files stay
+  # locked and the next run in the same directory gets EACCES.
   def reap(pid)
     50.times do
       return if Process.waitpid(pid, Process::WNOHANG)
@@ -261,42 +382,61 @@ class AnsysSolver < Solver
     nil
   end
 
+  # Every `LABEL= value` pair of the result file, including the `|LABEL|= value`
+  # form. Labels keep the spelling used by the APDL code; matching against the
+  # configuration is case-insensitive. Returns nil when nothing was written.
   def parse_result(path)
     return nil unless File.exist?(path)
 
     text = File.binread(path).force_encoding('UTF-8').scrub
-    fr1 = text[/FR1\s*=\s*([-+0-9.eE]+)/, 1]
-    uzmax = text[/\|UZMAX\|\s*=\s*([-+0-9.eE]+)/, 1]
-    return nil unless fr1 && uzmax
+    parsed = {}
+    text.each_line do |line|
+      line.scan(METRIC_PATTERN) do |name, value|
+        parsed[name] ||= value.tr('dD', 'eE').to_f
+      end
+    end
 
-    {
-      fr1: fr1.to_f,
-      uzmax: uzmax.to_f,
-      re_uzmax: text[/ReUZMAX\s*=\s*([-+0-9.eE]+)/, 1]&.to_f,
-      im_uzmax: text[/ImUZMAX\s*=\s*([-+0-9.eE]+)/, 1]&.to_f
-    }
+    parsed.empty? ? nil : parsed
   end
 
-  # Целевая функция: максимум |UZMAX| при (опциональном) ограничении
-  # FR1 ∈ [lo, hi]. Нарушение ограничения штрафуется мягко, чтобы поиск
-  # не терял градиент на недопустимых точках.
+  # Keeps the labels the configuration is interested in, so parameter echoes of
+  # the template do not leak into the CSV and the results JSON.
+  def select_metrics(parsed)
+    reported_metrics.each_with_object({}) do |name, memo|
+      key = parsed.keys.find { |parsed_name| parsed_name.casecmp?(name) }
+      memo[key] = parsed[key] if key
+    end
+  end
+
+  # Objective: the configured metric, maximized or minimized. Constraint
+  # violations are penalized softly so the search does not lose its gradient
+  # on infeasible points.
   def fitness_for(metrics)
-    score = metrics[:uzmax]
-    lo, hi = @objective['fr1_bounds']
-    penalty = (@objective['fr1_penalty'] || 20.0).to_f
-
-    violation = fr1_violation(metrics[:fr1], lo, hi)
-    metrics[:feasible] = violation.zero?
-    -score / (1.0 + penalty * violation)
+    score = metric_value(metrics, @objective_metric)
+    score = -score if @objective_direction == :maximize
+    score / constraint_factor(metrics)
   end
 
-  def fr1_violation(fr1, lo, hi)
-    return 0.0 if fr1.nil? || (lo.nil? && hi.nil?)
+  def feasible?(metrics)
+    @constraints.all? { |constraint| relative_violation(metrics, constraint).zero? }
+  end
 
-    if hi && fr1 > hi
-      (fr1 - hi) / hi.to_f
-    elsif lo && fr1 < lo
-      (lo - fr1) / lo.to_f
+  def constraint_factor(metrics)
+    @constraints.reduce(1.0) do |factor, constraint|
+      factor * (1.0 + constraint[:penalty] * relative_violation(metrics, constraint))
+    end
+  end
+
+  def relative_violation(metrics, constraint)
+    value = metric_value(metrics, constraint[:metric])
+    return 0.0 if value.nil?
+
+    lo = constraint[:lo]
+    hi = constraint[:hi]
+    if hi && value > hi
+      (value - hi) / hi.to_f
+    elsif lo && value < lo
+      (lo - value) / lo.to_f
     else
       0.0
     end
@@ -319,20 +459,20 @@ class AnsysSolver < Solver
 
     FileUtils.mkdir_p(File.dirname(@metrics_path))
     new_file = !File.exist?(@metrics_path) || File.zero?(@metrics_path)
+    metric_columns = reported_metrics
 
     CSV.open(@metrics_path, 'ab') do |csv|
       if new_file
         csv << %w[run_id timestamp elapsed_s ok] + @names +
-               %w[fr1_hz uzmax_m re_uzmax_m im_uzmax_m feasible fitness]
+               metric_columns.map(&:downcase) + %w[feasible fitness]
       end
 
       records.each do |record|
         csv << [record[:run_id], Time.now.strftime('%Y-%m-%d %H:%M:%S'),
                 record[:elapsed].round(3), record[:ok] ? 1 : 0] +
                record[:values].map { |value| format('%.10e', value) } +
-               [record[:fr1]&.round(4), record[:uzmax]&.round(12),
-                record[:re_uzmax]&.round(12), record[:im_uzmax]&.round(12),
-                record[:feasible] ? 1 : 0, record[:fitness].to_f.round(12)]
+               metric_columns.map { |name| metric_value(record[:metrics], name)&.round(12) } +
+               [record[:feasible] ? 1 : 0, record[:fitness].to_f.round(12)]
       end
     end
   end
@@ -341,9 +481,9 @@ class AnsysSolver < Solver
     values.map { |value| value.round(12) }.join('_')
   end
 
-  # Подстановка значений в строки присваивания APDL. Работает по байтам:
-  # шаблон хранится в cp1251 (русские комментарии), поэтому регулярные
-  # выражения по тексту не используются.
+  # Substitution of values into the APDL assignment lines. Works on bytes:
+  # the template is read as binary data, so regular expressions over the text
+  # are not used.
   def substitute(template, values)
     normalized = values.each_with_object({}) do |(key, value), memo|
       memo[utf8(key.to_s)] = value

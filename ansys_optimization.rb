@@ -1,16 +1,16 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Параметрическая оптимизация модели ANSYS MAPDL.
+# Parametric optimization of an ANSYS MAPDL model.
 #
 #   ruby ansys_optimization.rb config_ansys_trimorph.json
 #   ruby ansys_optimization.rb config_ansys_trimorph.json --method gradient
 #   ruby ansys_optimization.rb config_ansys_trimorph.json --workers 4 --np 1
 #
-# Прямая задача считается пакетным запуском `MAPDL -b` по APDL-шаблону:
-# значения параметров подставляются в строки присваивания шаблона, готовый
-# входной файл считается в отдельном каталоге, результат читается из файла,
-# который формирует сам APDL-код.
+# The forward problem is solved by a batch `MAPDL -b` run over an APDL template:
+# parameter values are substituted into the template's assignment lines, the
+# resulting input file is solved in a separate directory, and the result is read
+# from the file written by the APDL code itself.
 
 require 'fileutils'
 require 'json'
@@ -24,39 +24,39 @@ def main
   cli = CliOptions.new(ARGV, ansys: true, default_config: 'config_ansys_trimorph.json')
   config = OptimizationConfig.from_hash(cli.load)
 
-  print_summary(config, cli.config_file)
-
   solver = SolverFactory.build(config)
+  print_summary(config, cli.config_file, solver)
+
   optimizer = OptimizerFactory.build(config, solver: solver)
   best = optimizer.optimize
 
   print_best(config, solver, best)
   save_results(config, solver, optimizer, best)
 rescue StandardError => e
-  warn "Ошибка: #{e.message}"
+  warn "Error: #{e.message}"
   warn e.backtrace.join("\n")
   exit 1
 end
 
-def print_summary(config, config_file)
+def print_summary(config, config_file, solver)
   options = config.ansys_options
-  objective = options['objective'] || {}
 
   puts '=' * 64
-  puts "Конфигурация: #{File.basename(config_file)}"
-  puts "Старт:        #{Time.now.strftime('%Y-%m-%d %H:%M:%S')}"
+  puts "Configuration: #{File.basename(config_file)}"
+  puts "Started:       #{Time.now.strftime('%Y-%m-%d %H:%M:%S')}"
   puts '=' * 64
-  puts 'Решатель:     ANSYS MAPDL'
-  puts "Шаблон:       #{options['template']}"
-  puts "Процессов:    #{options['workers'] || 1} (workers)"
-  puts "Потоков:      #{options['np'] || 1} на процесс (np)"
-  puts "Допуск FR1:   #{format_bounds(objective['fr1_bounds'])}"
+  puts 'Solver:        ANSYS MAPDL'
+  puts "Template:      #{options['template']}"
+  puts "Processes:     #{options['workers'] || 1} (workers)"
+  puts "Threads:       #{options['np'] || 1} per process (np)"
+  puts "Objective:     #{solver.objective_metric} (#{direction_label(solver.objective_direction)})"
+  solver.constraints.each { |constraint| puts "Constraint:    #{describe_constraint(constraint)}" }
   puts
-  puts "Метод:        #{config.optimizer_method}"
-  puts "  поколений:  #{config.max_generations}"
-  puts "  популяция:  #{config.create_genetic_strategy.population_size}"
+  puts "Method:        #{config.optimizer_method}"
+  puts "  generations: #{config.max_generations}"
+  puts "  population:  #{config.create_genetic_strategy.population_size}"
   puts
-  puts 'Варьируемые параметры:'
+  puts 'Design variables:'
   config.parameter_names.each_with_index do |name, index|
     puts format('  %-12s [%.6g, %.6g]', name, config.parameter_mins[index], config.parameter_maxs[index])
   end
@@ -64,39 +64,61 @@ def print_summary(config, config_file)
   puts
 end
 
-def format_bounds(bounds)
-  return 'нет' if bounds.nil?
+def direction_label(direction)
+  direction == :maximize ? 'maximized' : 'minimized'
+end
 
-  "[#{bounds[0]}, #{bounds[1]}] Гц"
+def describe_constraint(constraint)
+  "#{constraint[:metric]} in #{format_bounds(constraint[:lo], constraint[:hi])}, " \
+    "penalty #{constraint[:penalty]}"
+end
+
+def format_bounds(lo, hi)
+  lo = '-inf' if lo.nil?
+  hi = '+inf' if hi.nil?
+  "[#{lo}, #{hi}]"
 end
 
 def print_best(config, solver, best)
-  metrics = solver.metrics_for(best.values) || {}
+  record = solver.metrics_for(best.values)
+  metrics = record && record[:metrics]
 
   puts
   puts '=' * 64
-  puts 'Лучший проект'
+  puts 'Best design'
   puts '=' * 64
   config.parameter_names.each_with_index do |name, index|
     puts format('  %-12s = %.6g', name, best.values[index])
   end
-  puts format('  FR1          = %.2f Гц', metrics[:fr1]) if metrics[:fr1]
-  puts format('  |UZMAX|      = %.5e м', metrics[:uzmax]) if metrics[:uzmax]
+  solver.reported_metrics.each do |name|
+    value = solver.metric_value(metrics, name)
+    next if value.nil?
+
+    marker = name.casecmp?(solver.objective_metric) ? 'objective' : 'metric'
+    puts format('  %-12s = %-14.6g (%s)', name, value, marker)
+  end
   puts format('  fitness      = %.6e', best.fitness)
-  puts format('  ограничения  = %s', metrics[:feasible] ? 'выполнены' : 'НАРУШЕНЫ')
+  puts format('  constraints  = %s', record && record[:feasible] ? 'satisfied' : 'VIOLATED')
   puts '=' * 64
 end
 
 def save_results(config, solver, optimizer, best)
   records = solver.metrics_records.sort_by { |record| record[:run_id] || 0 }
-  best_metrics = solver.metrics_for(best.values) || {}
+  best_record = solver.metrics_for(best.values) || {}
 
   payload = {
     timestamp: Time.now.strftime('%Y-%m-%d %H:%M:%S'),
     solver: config.solver_type,
     method: config.optimizer_method,
     template: config.ansys_options['template'],
-    objective: config.ansys_options['objective'],
+    objective: {
+      metric: solver.objective_metric,
+      direction: solver.objective_direction.to_s,
+      constraints: solver.constraints.map do |constraint|
+        { metric: constraint[:metric], bounds: [constraint[:lo], constraint[:hi]],
+          penalty: constraint[:penalty] }
+      end
+    },
     parameters: {
       names: config.parameter_names,
       mins: config.parameter_mins,
@@ -106,18 +128,17 @@ def save_results(config, solver, optimizer, best)
     best: {
       values: config.parameter_names.zip(best.values).to_h,
       fitness: best.fitness,
-      fr1: best_metrics[:fr1],
-      uzmax: best_metrics[:uzmax]
+      feasible: best_record[:feasible],
+      metrics: metrics_payload(solver, best_record[:metrics])
     },
     best_fitness_history: optimizer.best_fitness_history,
     evaluations: records.map do |record|
       {
         run_id: record[:run_id],
         values: config.parameter_names.zip(record[:values]).to_h,
-        fr1: record[:fr1],
-        uzmax: record[:uzmax],
         feasible: record[:feasible],
-        fitness: record[:fitness]
+        fitness: record[:fitness],
+        metrics: metrics_payload(solver, record[:metrics])
       }
     end
   }
@@ -126,8 +147,18 @@ def save_results(config, solver, optimizer, best)
   directory = File.dirname(path)
   FileUtils.mkdir_p(directory) unless directory == '.'
   File.write(path, JSON.pretty_generate(Utils.json_safe(payload)))
-  puts "Результаты сохранены: #{path}"
-  puts "Журнал расчётов:   #{config.ansys_options['metrics_csv']}" if config.ansys_options['metrics_csv']
+  puts "Results saved:        #{path}"
+  puts "Metrics log:          #{config.ansys_options['metrics_csv']}" if config.ansys_options['metrics_csv']
+end
+
+# Metrics keep the labels of the template, so custom names survive into the JSON.
+def metrics_payload(solver, metrics)
+  return nil if metrics.nil?
+
+  solver.reported_metrics.each_with_object({}) do |name, memo|
+    value = solver.metric_value(metrics, name)
+    memo[name.downcase] = value unless value.nil?
+  end
 end
 
 main

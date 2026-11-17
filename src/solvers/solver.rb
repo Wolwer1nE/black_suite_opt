@@ -1,15 +1,15 @@
 # frozen_string_literal: true
 
-# Единый интерфейс решателя прямой задачи.
+# Common interface for forward-problem solvers.
 #
-# Оптимизаторы работают не с COMSOL напрямую, а с этим интерфейсом, поэтому
-# одну и ту же оптимизацию можно прогнать как по дорогой внешней модели, так и
-# по аналитической (тестовый контур).
+# Optimizers work against this interface rather than COMSOL directly, so the
+# same optimization can be run against an expensive external model or against an
+# analytical one (the test harness).
 class Solver
-  # @param candidates [Array<Array<Float>>] точки в пространстве параметров
-  # @return [Array<Float>] значения fitness (минимизируются)
+  # @param candidates [Array<Array<Float>>] points in the parameter space
+  # @return [Array<Float>] fitness values (minimized)
   def evaluate_batch(_candidates)
-    raise NotImplementedError, "#{self.class} должен реализовать #evaluate_batch"
+    raise NotImplementedError, "#{self.class} must implement #evaluate_batch"
   end
 
   def evaluate(candidate)

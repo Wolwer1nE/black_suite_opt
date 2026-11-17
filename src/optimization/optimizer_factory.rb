@@ -1,18 +1,15 @@
 # frozen_string_literal: true
 
 require_relative '../genetics/comsol_genetic_optimizer'
-require_relative 'hybrid_ai_optimizer'
 require_relative 'hybrid_ga_gd_optimizer'
 require_relative 'gradient_descent'
 require_relative '../solvers/solver_factory'
 require_relative '../simple_logger'
 
-# Единая точка создания оптимизаторов для параметрических задач.
+# Single entry point for creating optimizers for parametric problems.
 class OptimizerFactory
   def self.build(config, solver: nil, logger: SimpleLogger.new)
     case config.optimizer_method
-    when 'hybrid_ai', 'hybrid', 'ai'
-      HybridAIOptimizer.new(config, solver: solver)
     when 'genetic', 'ga', nil
       ComsolGeneticOptimizer.new(config, solver: solver)
     when 'ga_gd', 'hybrid_ga_gd'
@@ -34,7 +31,7 @@ class OptimizerFactory
         solver: solver || SolverFactory.build(config, output_file: 'gradient_out.txt', logger: logger)
       )
     else
-      raise ArgumentError, "Неизвестный метод оптимизации: #{config.optimizer_method.inspect}"
+      raise ArgumentError, "unknown optimization method: #{config.optimizer_method.inspect}"
     end
   end
 end

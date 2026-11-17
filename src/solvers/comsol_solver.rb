@@ -6,9 +6,7 @@ require_relative '../problem'
 require_relative '../runner'
 require_relative '../simple_logger'
 
-# Решатель на базе внешнего COMSOL через файловый протокол `comsolbatch`.
-# Повторяет прежнее поведение оптимизаторов (параметрический файл -> запуск ->
-# чтение выходного файла), но вынесен в отдельный класс.
+# Solver built on external COMSOL through the `comsolbatch` file protocol.
 class ComsolSolver < Solver
   def initialize(config, output_file: 'solver_out.txt', logger: SimpleLogger.new)
     @config = config
@@ -20,15 +18,15 @@ class ComsolSolver < Solver
     check_model!
   end
 
-  # Ошибка в имени модели обнаруживается до первого запуска, а не как
-  # бесконечный fitness после неудачного вызова comsolbatch.
+  # A wrong model name is detected before the first run instead of turning into
+  # an infinite fitness after a failed comsolbatch call.
   def check_model!
     path = File.join(@config.work_dir, @config.comsol_file)
     return if File.exist?(path)
 
     raise ArgumentError,
-          "файл модели COMSOL не найден: #{path} " \
-          '(укажите путь в comsol.file и comsol.work_dir)'
+          "COMSOL model file not found: #{path} " \
+          '(set the path in comsol.file and comsol.work_dir)'
   end
 
   def evaluate_batch(candidates)
@@ -37,7 +35,7 @@ class ComsolSolver < Solver
     param_file = write_parameter_file(candidates)
 
     begin
-      @logger.log("Запуск COMSOL для #{candidates.size} точек...")
+      @logger.log("Running COMSOL for #{candidates.size} points...")
       Problem.new.solve_problem(
         @config.method_call,
         @runner,
@@ -46,7 +44,7 @@ class ComsolSolver < Solver
       )
       read_results(candidates.size)
     rescue StandardError => e
-      @logger.log("Ошибка COMSOL: #{e.message}")
+      @logger.log("COMSOL error: #{e.message}")
       Array.new(candidates.size, Float::INFINITY)
     ensure
       cleanup(param_file)
@@ -91,6 +89,6 @@ class ComsolSolver < Solver
       File.delete(path) if File.exist?(path)
     end
   rescue StandardError => e
-    @logger.log("Предупреждение: не удалось очистить временные файлы: #{e.message}")
+    @logger.log("Warning: could not clean up temporary files: #{e.message}")
   end
 end

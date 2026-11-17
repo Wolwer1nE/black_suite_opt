@@ -7,10 +7,10 @@ require_relative 'gradient_descent'
 require_relative '../solvers/solver_factory'
 require_relative '../simple_logger'
 
-# Гибридный оптимизатор: глобальный поиск генетическим алгоритмом, затем
-# локальное уточнение лучшего найденного решения конечно-разностным pattern
-# search (warm start, без случайных стартов). Суммарный бюджет вычислений
-# соответствует бюджету отдельных методов.
+# Hybrid optimizer: global search with a genetic algorithm, followed by a
+# local refinement of the best solution found with finite-difference pattern
+# search (warm start, no random restarts). The total evaluation budget
+# matches the budget of the individual methods.
 class HybridGaGdOptimizer
   attr_reader :total_evaluations, :best_fitness_history, :history_evaluations, :logger
 
@@ -36,7 +36,7 @@ class HybridGaGdOptimizer
   private
 
   def global_phase
-    log("Фаза 1: глобальный поиск (GA), поколений: #{@ga_generations}")
+    log("Phase 1: global search (GA), generations: #{@ga_generations}")
     ga_config = @config.with_strategy('max_generations' => @ga_generations)
     ga = ComsolGeneticOptimizer.new(ga_config, solver: @solver)
     best = ga.optimize
@@ -51,7 +51,7 @@ class HybridGaGdOptimizer
   end
 
   def refinement_phase(ga_best)
-    log("Фаза 2: локальное уточнение (gradient search) из решения GA, итераций: #{@gd_iterations}")
+    log("Phase 2: local refinement (gradient search) from the GA solution, iterations: #{@gd_iterations}")
     optimizer = GradientDescentOptimizer.new(
       @config.dimension,
       mins: @config.parameter_mins,

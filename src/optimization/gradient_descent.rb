@@ -45,25 +45,25 @@ class GradientDescentOptimizer
     @output_file = output_file
     @silent_mode = silent_mode
 
-    # Параметры градиентного спуска
+    # Gradient descent parameters
     @learning_rate = learning_rate
     @initial_learning_rate = learning_rate
     @batch_size = batch_size
     @max_iterations = max_iterations
     @tolerance = tolerance
 
-    # Шаг поиска. Если абсолютный шаг не задан, используется доля диапазона
-    # каждого параметра, что сохраняет масштабную инвариантность поиска.
+    # Search step. When the absolute step is not given, a fraction of the range
+    # of each parameter is used, which keeps the search scale-invariant.
     @finite_diff_step = finite_diff_step
     @relative_step = 0.05
     if @finite_diff_step.nil?
-      @logger&.log("Относительный шаг градиента: #{(@relative_step * 100).round(1)}% от диапазона параметра")
+      @logger&.log("Relative gradient step: #{(@relative_step * 100).round(1)}% of the parameter range")
     end
 
     @adaptive_lr = adaptive_lr
     @momentum = momentum
 
-    # Состояние оптимизации
+    # Optimization state
     @total_fitness_evaluations = 0
     @best_fitness = Float::INFINITY
     @best_point = nil
@@ -72,127 +72,127 @@ class GradientDescentOptimizer
     @history_evaluations = []
     @starts = starts.to_i
 
-    # Решатель прямой задачи: внешний (COMSOL) или аналитический
+    # Forward-problem solver: external (COMSOL) or analytical
     @solver = solver || default_solver
 
-    @logger&.log("Инициализирован градиентный спуск:")
-    @logger&.log("  Размерность: #{@dimension}")
-    @logger&.log("  Границы: #{@mins} - #{@maxs}")
-    @logger&.log("  Параметры: #{@names}")
-    @logger&.log("  Размер пакета: #{@batch_size}")
-    @logger&.log("  Макс. итераций: #{@max_iterations}")
-    @logger&.log("  Тихий режим COMSOL: #{@silent_mode ? 'включен' : 'выключен'}")
+    @logger&.log("Gradient descent initialized:")
+    @logger&.log("  Dimension: #{@dimension}")
+    @logger&.log("  Bounds: #{@mins} - #{@maxs}")
+    @logger&.log("  Parameters: #{@names}")
+    @logger&.log("  Batch size: #{@batch_size}")
+    @logger&.log("  Max iterations: #{@max_iterations}")
+    @logger&.log("  COMSOL silent mode: #{@silent_mode ? 'on' : 'off'}")
   end
 
-  # Основной метод оптимизации
+  # Main optimization method
   def run(initial_point: nil)
-    @logger&.log("Запуск градиентного поиска (стартов: #{@starts})...")
+    @logger&.log("Starting the gradient search (starts: #{@starts})...")
 
-    # Генерируем стартовые точки (для warm start @starts = 0)
+    # Generate the start points (for a warm start @starts = 0)
     starting_points = []
     @starts.times do
       starting_points << generate_random_point
     end
 
-    # Добавляем заданную начальную точку, если есть
+    # Add the given initial point if there is one
     if initial_point
       initial_coords = initial_point.is_a?(Array) ? initial_point : initial_point.coords
       starting_points << PointWithMemory.new(initial_coords)
     end
 
-    @logger&.log("Сгенерировано #{starting_points.size} стартовых точек")
+    @logger&.log("Generated #{starting_points.size} start points")
 
-    # Оцениваем все стартовые точки пакетом
-    @logger&.log("Оценка стартовых точек...")
+    # Evaluate all start points as a batch
+    @logger&.log("Evaluating the start points...")
     starting_fitness = evaluate_batch(starting_points)
     merge_with_fitness(starting_points, starting_fitness)
 
-    @logger&.log("Результаты стартовых точек:")
+    @logger&.log("Start point results:")
     starting_points.each_with_index do |point, idx|
-      @logger&.log("  #{idx + 1}. #{format_point(point)} → #{format('%.6e', point.fitness)}")
+      @logger&.log("  #{idx + 1}. #{format_point(point)} -> #{format('%.6e', point.fitness)}")
     end
 
-    # Берем топ-4 точки для детального исследования
+    # Take the top 4 points for detailed exploration
     best_starting_points = starting_points.first(4)
-    @logger&.log("Выбраны 4 лучшие точки для детального исследования")
+    @logger&.log("Selected the top 4 points for detailed exploration")
 
-    # Глобальные лучшие результаты
+    # Global best results
     @best_point = best_starting_points.first.coords.dup
     @best_fitness = best_starting_points.first.fitness
 
-    # Основной цикл поиска
+    # Main search loop
     iteration = 0
     current_points = best_starting_points
 
     while iteration < @max_iterations
       iteration += 1
-      @logger&.log("\n--- Итерация #{iteration} ---")
+      @logger&.log("\n--- Iteration #{iteration} ---")
 
-      # Генерируем новые точки: для каждой из 4 точек делаем сдвиги
+      # Generate new points: apply shifts to each of the 4 points
       new_points = search_paths(current_points)
 
-      @logger&.log("Сгенерировано #{new_points.size} новых точек для исследования")
+      @logger&.log("Generated #{new_points.size} new points to explore")
 
-      # Оцениваем все новые точки пакетом
+      # Evaluate all new points as a batch
       new_fitness = evaluate_batch(new_points)
       merge_with_fitness(new_points, new_fitness)
 
-      # Комбинируем старые и новые точки, но берем только улучшения
-      improved_points = new_points.select { |p| p.fitness < @best_fitness * 1.1 }  # Только близкие к лучшему
+      # Combine the old and new points, but keep only the improvements
+      improved_points = new_points.select { |p| p.fitness < @best_fitness * 1.1 }  # Only those close to the best
       
       if improved_points.any?
-        # Есть улучшения — работаем только с ними и слегка ускоряем поиск
+        # Improvements found - work with them only and speed the search up a little
         all_points = current_points + improved_points
         all_points.sort_by!(&:fitness)
         current_points = all_points.first(4)
         current_points.each { |p| p.speed = [p.speed * 1.2, 8.0].min }
-        @logger&.log("Найдено #{improved_points.size} улучшенных точек")
+        @logger&.log("Found #{improved_points.size} improved points")
       else
-        # Нет улучшения — уменьшаем шаг (классическое поведение pattern search)
+        # No improvement - shrink the step (classic pattern search behaviour)
         all_points = current_points + new_points
         all_points.sort_by!(&:fitness)
         current_points = all_points.first(4)
         current_points.each { |p| p.speed *= 0.5 }
-        @logger&.log("Нет улучшений, уменьшаем шаг поиска")
+        @logger&.log("No improvement, shrinking the search step")
       end
 
-      # Обновляем глобально лучшее решение
+      # Update the globally best solution
       iteration_best = current_points.first
       if iteration_best.fitness < @best_fitness
         @best_fitness = iteration_best.fitness
         @best_point = iteration_best.coords.dup
-        @logger&.log("✓ Новый глобальный минимум: #{format('%.6e', @best_fitness)}")
+        @logger&.log("New global minimum: #{format('%.6e', @best_fitness)}")
       end
       @best_fitness_history << @best_fitness
       @history_evaluations << @total_fitness_evaluations
 
-      @logger&.log("Топ-4 точки: #{current_points.map(&:fitness).map { |f| format('%.6e', f) }.join(', ')}")
-      @logger&.log("Лучшая точка: #{format_point(current_points.first)}")
+      @logger&.log("Top-4 points: #{current_points.map(&:fitness).map { |f| format('%.6e', f) }.join(', ')}")
+      @logger&.log("Best point: #{format_point(current_points.first)}")
 
-      # Проверка сходимости
+      # Convergence check
       if current_points.size >= 2
         improvement = (current_points.last.fitness - current_points.first.fitness).abs
         if improvement < @tolerance
-          @logger&.log("Сходимость достигнута (малое улучшение)")
+          @logger&.log("Converged (improvement is too small)")
           break
         end
       end
 
-      # Шаг поиска исчерпан — дальнейшее уточнение невозможно
+      # The search step is exhausted - no further refinement is possible
       if current_points.map(&:speed).max < 1e-4
-        @logger&.log("Сходимость достигнута (шаг поиска исчерпан)")
+        @logger&.log("Converged (the search step is exhausted)")
         break
       end
     end
 
     @logger&.log("\n" + '='*80)
-    @logger&.log('ФИНАЛЬНЫЙ РЕЗУЛЬТАТ МНОГОТОЧЕЧНОГО ПОИСКА')
+    @logger&.log('FINAL RESULT OF THE MULTI-START SEARCH')
     @logger&.log('='*80)
-    @logger&.log("Лучшее решение: #{format_point_coords(@best_point)}")
-    @logger&.log("Значение функции: #{format('%.6e', @best_fitness)}")
-    @logger&.log("Всего вычислений COMSOL: #{@total_fitness_evaluations}")
+    @logger&.log("Best solution: #{format_point_coords(@best_point)}")
+    @logger&.log("Function value: #{format('%.6e', @best_fitness)}")
+    @logger&.log("Total COMSOL evaluations: #{@total_fitness_evaluations}")
 
-    # Возвращаем результат в формате, совместимом с генетическим алгоритмом
+    # Return the result in a format compatible with the genetic algorithm
     OpenStruct.new(
       values: @best_point,
       fitness: @best_fitness,
@@ -215,17 +215,17 @@ class GradientDescentOptimizer
         option_plus = coord + step
         option_minus = coord - step
 
-        # Проверяем границы и корректируем если нужно
+        # Check the bounds and adjust the point if needed
         option_plus = [@maxs[idx], option_plus].min
         option_minus = [@mins[idx], option_minus].max
 
         coords_options << [option_minus, option_plus]
       end
 
-      # Генерируем все комбинации координат
+      # Generate all combinations of coordinates
       new_coords = coords_options[0].product(*coords_options[1..-1])
       new_coords.each do |coords|
-        # Проверяем что точка не выходит за границы
+        # Check that the point stays within the bounds
         bounded_coords = coords.map.with_index { |coord, idx|
           [[coord, @mins[idx]].max, @maxs[idx]].min
         }
@@ -243,14 +243,14 @@ class GradientDescentOptimizer
   end
 
   def adapt_speeds(points)
-    # Адаптируем скорость на основе улучшения
+    # Adapt the speed based on the improvement
     points.each do |point|
       if point.parent
         if point.fitness < point.parent.fitness
-          # Улучшение - увеличиваем скорость
+          # Improvement - increase the speed
           point.speed = [point.parent.speed * 1.1, 3.0].min
         else
-          # Ухудшение - уменьшаем скорость
+          # Degradation - decrease the speed
           point.speed = [point.parent.speed * 0.9, 0.1].max
         end
       end
@@ -258,13 +258,13 @@ class GradientDescentOptimizer
   end
 
   def adapt_speeds_aggressive(points)
-    # Агрессивная адаптация скорости - увеличиваем для всех
+    # Aggressive speed adaptation - increase it for every point
     points.each do |point|
       point.speed = [point.speed * 1.5, 5.0].min
     end
   end
 
-  # Генерация случайной начальной точки
+  # Generate a random start point
   def generate_random_point
     coords = @dimension.times.map do |i|
       @mins[i] + rand * (@maxs[i] - @mins[i])
@@ -272,14 +272,14 @@ class GradientDescentOptimizer
     PointWithMemory.new(coords)
   end
 
-  # Пакетное вычисление целевой функции
+  # Batch evaluation of the objective function
   # @param [Array] points
   def evaluate_batch(points)
     return [] if points.empty?
 
-    @logger&.log("Пакетное вычисление #{points.size} точек...")
+    @logger&.log("Batch evaluation of #{points.size} points...")
 
-    # Проверяем кэш
+    # Check the cache
     results = []
     uncached_points = []
     uncached_indices = []
@@ -294,27 +294,27 @@ class GradientDescentOptimizer
       end
     end
 
-    # Вычисляем только некэшированные точки
+    # Evaluate only the points that are not cached
     if uncached_points.any?
-      @logger&.log("Оценка пакета из #{uncached_points.size} точек через #{@solver.description}...")
+      @logger&.log("Evaluating a batch of #{uncached_points.size} points through #{@solver.description}...")
       batch_results = @solver.evaluate_batch(uncached_points.map(&:coords))
       batch_results = Array.new(uncached_points.size, Float::INFINITY) if batch_results.nil?
 
-      # Сохраняем в кэш и печатаем результаты
+      # Store in the cache and print the results
       uncached_points.each_with_index do |point, batch_idx|
         result_value = batch_results[batch_idx] || Float::INFINITY
 
-        # Сохраняем в кэш
+        # Store in the cache
         cache_key = point.signature
         @fitness_cache[cache_key] = result_value
 
         unless @silent_mode
           point_str = point.coords.map.with_index { |val, i| "#{@names[i]}=#{format('%.6f', val)}" }.join(', ')
-          @logger&.log("  Точка #{batch_idx + 1}: #{point_str} → f = #{format('%.6e', result_value)}")
+          @logger&.log("  Point #{batch_idx + 1}: #{point_str} -> f = #{format('%.6e', result_value)}")
         end
       end
 
-      # Заполняем результаты
+      # Fill in the results
       uncached_indices.each_with_index do |original_idx, batch_idx|
         results[original_idx] = batch_results[batch_idx]
       end
@@ -325,7 +325,7 @@ class GradientDescentOptimizer
     results
   end
 
-  # Унифицированный интерфейс с остальными оптимизаторами.
+  # Unified interface with the other optimizers.
   public
 
   def optimize(**kwargs)
@@ -338,7 +338,7 @@ class GradientDescentOptimizer
 
   private
 
-  # Решатель по умолчанию — внешний COMSOL-контур (совместимость).
+  # Default solver - the external COMSOL loop (compatibility).
   def default_solver
     config = OptimizationConfig.from_hash(
       'strategy' => { 'max_generations' => 1, 'population_size' => 1 },
@@ -361,5 +361,5 @@ class GradientDescentOptimizer
   end
 end
 
-# Вспомогательный класс для результата (совместимость с генетическим алгоритмом)
+# Helper class for the result (compatible with the genetic algorithm)
 require 'ostruct' unless defined?(OpenStruct)

@@ -25,9 +25,13 @@
       "timeout": 300,
       "keep_artifacts": false,
       "metrics_csv": "work_dir/trimorph_metrics.csv",
+      "metrics": ["ReUZMAX", "ImUZMAX"],
       "objective": {
-        "fr1_bounds": [150.0, 1000.0],
-        "fr1_penalty": 20.0
+        "metric": "UZMAX",
+        "direction": "maximize",
+        "constraints": [
+          { "metric": "FR1", "bounds": [150.0, 1000.0], "penalty": 20.0 }
+        ]
       }
     }
   },

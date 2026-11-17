@@ -21,14 +21,14 @@ class ComsolGeneticOptimizer
   end
 
   def optimize
-    @logger.log("Запуск генетической оптимизации...")
-    @logger.log("Популяция: #{@strategy.population_size}, Поколений: #{@strategy.iterations}")
+    @logger.log("Starting genetic optimization...")
+    @logger.log("Population: #{@strategy.population_size}, Generations: #{@strategy.iterations}")
 
     evaluate_population(@population)
 
     @strategy.iterations.times do |generation|
       @generation = generation
-      @logger.log("Поколение #{generation + 1}/#{@strategy.iterations}")
+      @logger.log("Generation #{generation + 1}/#{@strategy.iterations}")
 
       evolve_generation
       evaluate_population(@population)
@@ -60,19 +60,19 @@ class ComsolGeneticOptimizer
       individual = Individual.new(i, values, mins: @mins, maxs: @maxs, names: @names)
       @population << individual
     end
-    @logger.log("Создана популяция из #{@population.size} особей")
+    @logger.log("Created a population of #{@population.size} individuals")
   end
 
   def setup_cache
     @cache = {}
-    @best_fitness_history = []  # Массив лучших значений фитнес-функции для каждой эпохи
+    @best_fitness_history = []  # Array of the best fitness values for each epoch
     #load_existing_cache
   end
 
   def setup_solver(solver)
-    # По умолчанию — прежний COMSOL-решатель с тем же выходным файлом.
+    # By default - the previous COMSOL solver with the same output file.
     @solver = solver || SolverFactory.build(@config, output_file: 'demo_out.txt', logger: @logger)
-    @logger.log("Решатель настроен: #{@solver.description}")
+    @logger.log("Solver configured: #{@solver.description}")
   end
 
   def generate_random_values
@@ -83,13 +83,13 @@ class ComsolGeneticOptimizer
     to_evaluate = filter_unevaluated(population)
     return if to_evaluate.empty?
 
-    @logger.log("Оценка #{to_evaluate.size} особей...")
+    @logger.log("Evaluating #{to_evaluate.size} individuals...")
 
     results = @solver.evaluate_batch(to_evaluate.map(&:values))
     assign_fitness_values(to_evaluate, results)
 
     @total_evaluations += to_evaluate.size
-    @logger.log("Обработано #{to_evaluate.size} особей")
+    @logger.log("Evaluated #{to_evaluate.size} individuals")
   end
 
   def filter_unevaluated(population)
@@ -122,33 +122,33 @@ class ComsolGeneticOptimizer
   def evolve_generation
     @population.sort_by!(&:fitness)
 
-    # Анализируем состояние популяции
+    # Analyze the state of the population
     analyze_population_diversity
     adapt_parameters
 
-    # Сохраняем элиту БЕЗ мутации
+    # Keep the elite WITHOUT mutation
     elite_count = [@strategy.elite_count, 1].max
     elite = @population.first(elite_count)
 
-    # Создаем новое поколение
+    # Create the new generation
     new_population = []
 
-    # Добавляем элиту без изменений
+    # Add the elite unchanged
     new_population.concat(elite.map { |ind| copy_individual(ind) })
 
-    # Заполняем остальную популяцию
+    # Fill the rest of the population
     while new_population.size < @strategy.population_size
-      # Адаптивный турнирный отбор
+      # Adaptive tournament selection
       parent1 = adaptive_tournament_selection
       parent2 = adaptive_tournament_selection
 
-      # Кроссовер с проверкой разнообразия
+      # Crossover with a diversity check
       children = smart_crossover(parent1, parent2)
 
-      # Адаптивная мутация
+      # Adaptive mutation
       children = children.map { |child| adaptive_mutate(child) }
 
-      # Добавляем детей если есть место
+      # Add the children while there is room
       children.each do |child|
         new_population << child if new_population.size < @strategy.population_size
       end
@@ -160,7 +160,7 @@ class ComsolGeneticOptimizer
   def analyze_population_diversity
     return if @population.size < 2
 
-    # Вычисляем среднее расстояние между особями
+    # Compute the average distance between individuals
     distances = []
     @population.each_with_index do |ind1, i|
       @population[i+1..-1].each do |ind2|
@@ -170,7 +170,7 @@ class ComsolGeneticOptimizer
     end
 
     @diversity = distances.empty? ? 0 : distances.sum / distances.size
-    @logger.log("Разнообразие популяции: #{@diversity.round(6)}")
+    @logger.log("Population diversity: #{@diversity.round(6)}")
   end
 
   def euclidean_distance(values1, values2)
@@ -179,28 +179,28 @@ class ComsolGeneticOptimizer
   end
 
   def adapt_parameters
-    # Адаптируем размер турнира в зависимости от поколения
+    # Adapt the tournament size depending on the generation
     progress = (@generation || 0).to_f / @strategy.iterations
 
-    # В начале - больше исследования (меньший турнир)
-    # В конце - больше эксплуатации (большой турнир)
+    # At the start - more exploration (smaller tournament)
+    # At the end - more exploitation (larger tournament)
     @current_tournament_size = [2 + (progress * 3).round, 7].min
 
-    # Адаптируем мутацию в зависимости от разнообразия
+    # Adapt the mutation rate depending on diversity
     @current_mutation_rate = if @diversity && @diversity < 0.001
-      [@strategy.mutation_prob * 2, 0.5].min  # Увеличиваем при низком разнообразии
+      [@strategy.mutation_prob * 2, 0.5].min  # Increase it when diversity is low
     else
       @strategy.mutation_prob
     end
 
-    @logger.log("Адаптация: турнир=#{@current_tournament_size}, мутация=#{(@current_mutation_rate*100).round(1)}%")
+    @logger.log("Adaptation: tournament=#{@current_tournament_size}, mutation=#{(@current_mutation_rate*100).round(1)}%")
   end
 
   def adaptive_tournament_selection
     candidates = @population.sample(@current_tournament_size)
 
-    # Добавляем элемент случайности для поддержания разнообразия
-    if rand < 0.1  # 10% шанс выбрать не лучшего
+    # Add randomness to keep diversity up
+    if rand < 0.1  # 10% chance of picking a non-best individual
       candidates.sample
     else
       candidates.min_by(&:fitness)
@@ -208,20 +208,20 @@ class ComsolGeneticOptimizer
   end
 
   def smart_crossover(parent1, parent2)
-    # Проверяем, насколько похожи родители
+    # Check how similar the parents are
     distance = euclidean_distance(parent1.values, parent2.values)
 
-    # Вычисляем относительный порог на основе размера области поиска
+    # Compute a relative threshold from the size of the search space
     max_possible_distance = euclidean_distance(@mins, @maxs)
-    relative_threshold = max_possible_distance * 0.05  # 5% от максимального расстояния
+    relative_threshold = max_possible_distance * 0.05  # 5% of the maximum distance
 
-    if distance < relative_threshold  # Относительно похожие родители
-      # Принудительно создаем разнообразие
+    if distance < relative_threshold  # Relatively similar parents
+      # Force diversity
       child1 = copy_individual(parent1)
       child2 = generate_diverse_individual(parent1)
       [child1, child2]
     else
-      # Обычный кроссовер
+      # Regular crossover
       perform_crossover([parent1, parent2])
     end
   end
@@ -237,17 +237,17 @@ class ComsolGeneticOptimizer
   end
 
   def actual_crossover(parent1, parent2)
-    # Используем бинарное представление для кроссовера
+    # Use the binary representation for crossover
     genome1 = parent1.genome
     genome2 = parent2.genome
 
-    # Одноточечный кроссовер по геному
+    # Single-point crossover over the genome
     crossover_point = rand(genome1.length)
 
     child1_genome = genome1[0...crossover_point] + genome2[crossover_point..-1]
     child2_genome = genome2[0...crossover_point] + genome1[crossover_point..-1]
 
-    # Создаем новых особей и декодируем геномы в значения
+    # Create new individuals and decode the genomes into values
     child1 = Individual.new(next_id, parent1.values.dup, mins: @mins, maxs: @maxs, names: @names)
     child2 = Individual.new(next_id, parent2.values.dup, mins: @mins, maxs: @maxs, names: @names)
 
@@ -261,11 +261,11 @@ class ComsolGeneticOptimizer
   end
 
   def generate_diverse_individual(reference)
-    # Создаем копию reference и мутируем её через бинарное представление
+    # Copy the reference and mutate it through its binary representation
     diverse_individual = copy_individual(reference)
 
-    # Применяем сильную бинарную мутацию для создания разнообразия
-    # Увеличиваем скорость мутации до 0.1 (10% битов)
+    # Apply strong binary mutation to create diversity
+    # Raise the mutation rate to 0.1 (10% of the bits)
     heavily_mutated = diverse_individual.mutate(mutation_rate: 0.1)
     heavily_mutated.id = next_id
 
@@ -273,7 +273,7 @@ class ComsolGeneticOptimizer
   end
 
   def adaptive_mutate(individual)
-    # Используем адаптивную скорость мутации
+    # Use the adaptive mutation rate
     mutated = individual.mutate(mutation_rate: @current_mutation_rate)
     mutated.id = next_id
     mutated
@@ -290,8 +290,8 @@ class ComsolGeneticOptimizer
 
   def log_best_individual(generation)
     best = @population.min_by(&:fitness)
-    @best_fitness_history << best.fitness  # Сохраняем лучшее значение фитнес-функции для текущей эпохи
-    @logger.log("Лучший: #{format_individual(best)}")
+    @best_fitness_history << best.fitness  # Store the best fitness value of the current epoch
+    @logger.log("Best: #{format_individual(best)}")
   end
 
   def format_individual(individual)
@@ -327,14 +327,14 @@ class ComsolGeneticOptimizer
 
       if cache_compatible?(cache_data)
         @cache = cache_data['cache'] || {}
-        @best_fitness_history = cache_data['best_fitness_history'] || []  # Загружаем историю лучших значений
-        @logger.log("Загружен кэш: #{@cache.size} записей")
-        @logger.log("Загружена история фитнес-функции: #{@best_fitness_history.size} эпох") if @best_fitness_history.any?
+        @best_fitness_history = cache_data['best_fitness_history'] || []  # Restore the history of the best values
+        @logger.log("Cache loaded: #{@cache.size} entries")
+        @logger.log("Fitness history loaded: #{@best_fitness_history.size} epochs") if @best_fitness_history.any?
       else
-        @logger.log("Кэш несовместим, начинаем с пустого")
+        @logger.log("Cache is incompatible, starting empty")
       end
     rescue => e
-      @logger.log("Ошибка загрузки кэша: #{e.message}")
+      @logger.log("Cache load error: #{e.message}")
     end
   end
 
@@ -370,13 +370,13 @@ class ComsolGeneticOptimizer
     }
 
     File.write(cache_file, JSON.pretty_generate(Utils.json_safe(cache_data)))
-    @logger.log("Кэш сохранен: #{cache_file}")
+    @logger.log("Cache saved: #{cache_file}")
   end
 
   def log_final_statistics
     best = get_best_individual
-    @logger.log("Оптимизация завершена!")
-    @logger.log("Всего оценок: #{@total_evaluations}")
-    @logger.log("Лучший результат: #{format_individual(best)}")
+    @logger.log("Optimization finished!")
+    @logger.log("Total evaluations: #{@total_evaluations}")
+    @logger.log("Best result: #{format_individual(best)}")
   end
 end

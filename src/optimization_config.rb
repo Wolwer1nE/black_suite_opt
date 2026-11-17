@@ -1,15 +1,15 @@
 require 'json'
 
 class OptimizationConfig
-  attr_reader :strategy, :parameters, :comsol, :output, :ai, :solver
+  attr_reader :strategy, :parameters, :comsol, :output, :solver
 
-  # Создание конфигурации из готового хэша (удобно для API/бенчмарков).
+  # Builds a configuration from a ready-made hash (convenient for APIs/benchmarks).
   def self.from_hash(data)
     new(nil, data: data)
   end
 
-  # Глубокая копия конфигурации с переопределением секции strategy; нужна
-  # гибридным режимам, у которых фазы имеют собственные бюджеты.
+  # Deep copy of the configuration with the strategy section overridden; needed
+  # by hybrid modes whose phases have their own budgets.
   def with_strategy(overrides)
     copy = Marshal.load(Marshal.dump(@config_data))
     copy['strategy'] = (copy['strategy'] || {}).merge(overrides)
@@ -23,13 +23,12 @@ class OptimizationConfig
     @parameters = @config_data['parameters']
     @comsol = @config_data['comsol']
     @output = @config_data['output']
-    @ai = @config_data['ai'] || {}
     @solver = @config_data['solver'] || {}
 
     validate_config
   end
 
-  # Тип решателя прямой задачи: 'comsol' (по умолчанию) или 'ansys'.
+  # Type of the forward-problem solver: 'comsol' (default) or 'ansys'.
   def solver_type
     @solver['type'] || 'comsol'
   end
@@ -62,7 +61,7 @@ class OptimizationConfig
     @strategy['max_generations']
   end
 
-  # Число итераций градиентного (многостартового) поиска.
+  # Number of iterations of the gradient (multi-start) search.
   def gradient_iterations
     (@strategy['gradient_iterations'] || @strategy['max_generations']).to_i
   end
@@ -122,10 +121,6 @@ class OptimizationConfig
     @output['cache_file']
   end
 
-  def ai_options
-    @ai || {}
-  end
-
   def print_progress?
     @output['print_progress']
   end
@@ -135,48 +130,44 @@ class OptimizationConfig
   def validate_config
     required_sections = %w[strategy parameters output]
     required_sections.each do |section|
-      raise "Отсутствует секция '#{section}' в конфигурации" unless @config_data[section]
+      raise "missing section '#{section}' in the configuration" unless @config_data[section]
     end
 
     strategy = @config_data['strategy']
     required_optimization = %w[max_generations population_size]
     required_optimization.each do |key|
-      raise "Отсутствует параметр 'strategy.#{key}'" unless strategy[key]
+      raise "missing parameter 'strategy.#{key}'" unless strategy[key]
     end
 
     required_parameters = %w[names mins maxs]
     required_parameters.each do |key|
-      raise "Отсутствует параметр 'parameters.#{key}'" unless @parameters[key]
+      raise "missing parameter 'parameters.#{key}'" unless @parameters[key]
     end
 
-    # Проверяем что размеры массивов совпадают
+    # Verify that the array sizes match
     names_count = @parameters['names'].length
     if @parameters['mins'].length != names_count || @parameters['maxs'].length != names_count
-      raise "Количество имен, минимумов и максимумов параметров должно совпадать"
+      raise 'the number of parameter names, minimums and maximums must match'
     end
 
-    # COMSOL-секция нужна только для COMSOL-решателя; в режиме ANSYS она
-    # не используется.
+    # The COMSOL section is only needed for the COMSOL solver; in ANSYS mode it
+    # is not used.
     unless ansys?
-      raise "Отсутствует секция 'comsol' в конфигурации" unless @comsol
+      raise "missing section 'comsol' in the configuration" unless @comsol
 
       required_comsol = %w[file method_call]
       required_comsol.each do |key|
-        raise "Отсутствует параметр 'comsol.#{key}'" unless @comsol[key]
+        raise "missing parameter 'comsol.#{key}'" unless @comsol[key]
       end
     end
 
     if ansys? && !ansys_options['template']
-      raise "Отсутствует параметр 'solver.ansys.template' для ANSYS-решателя"
+      raise "missing parameter 'solver.ansys.template' for the ANSYS solver"
     end
 
     required_output = %w[cache_file]
     required_output.each do |key|
-      raise "Отсутствует параметр 'output.#{key}'" unless @output[key]
-    end
-
-    if optimizer_method == 'hybrid_ai' && !@ai.is_a?(Hash)
-      raise "Секция 'ai' должна быть объектом JSON для режима hybrid_ai"
+      raise "missing parameter 'output.#{key}'" unless @output[key]
     end
   end
 end

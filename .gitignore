@@ -1,12 +1,12 @@
-# Рабочие каталоги решателей и результаты расчётов
+# Solver working directories and calculation results
 work_dir/
 
-# Результаты и кэши оптимизации
+# Optimization results and caches
 *_results.json
 *_cache.json
 optimization_cache*.json
 
-# Служебные файлы ANSYS
+# ANSYS auxiliary files
 *.rst
 *.full
 *.mode
@@ -20,11 +20,17 @@ optimization_cache*.json
 *.out
 *.log
 
-# Модели COMSOL (.mph) в репозиторий не включаются
+# Solver task files are project-specific: the folders are tracked, their contents are not
+data/ansys/*
+!data/ansys/.gitkeep
+data/comsol/*
+!data/comsol/.gitkeep
+
+# COMSOL models (.mph) are not committed to the repository
 *.mph
 *.mph.status
 *.mph.recovery
 
-# Системные файлы
+# System files
 .DS_Store
 Thumbs.db

@@ -4,9 +4,9 @@ require_relative 'comsol_solver'
 require_relative 'ansys_solver'
 require_relative '../simple_logger'
 
-# Фабрика решателей прямой задачи. По умолчанию (без секции `solver` или с
-# `"type": "comsol"`) возвращает COMSOL-решатель; при `"type": "ansys"` —
-# решатель на базе ANSYS MAPDL.
+# Forward-problem solver factory. By default (no `solver` section, or
+# `"type": "comsol"`) it returns the COMSOL solver; with `"type": "ansys"` -
+# the solver built on ANSYS MAPDL.
 class SolverFactory
   def self.build(config, output_file: 'solver_out.txt', logger: SimpleLogger.new)
     case config.solver_type
@@ -16,8 +16,8 @@ class SolverFactory
       ComsolSolver.new(config, output_file: output_file, logger: logger)
     else
       raise ArgumentError,
-            "Неизвестный тип решателя: #{config.solver_type.inspect} " \
-            '(поддерживаются "comsol" и "ansys")'
+            "unknown solver type: #{config.solver_type.inspect} " \
+            '(supported: "comsol" and "ansys")'
     end
   end
 end

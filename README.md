@@ -1,11 +1,11 @@
 # Black Suite — параметрическая оптимизация моделей COMSOL и ANSYS / Parametric Optimization for COMSOL and ANSYS
 
 Исходный код координирующего слоя для параметрической оптимизации конечно-элементных
-моделей. Прямая задача считается внешним коммерческим решателем (COMSOL Multiphysics
-или ANSYS MAPDL), а поиск оптимума выполняет один из встроенных алгоритмов.
+моделей. Прямая задача считается внешним решателем (COMSOL Multiphysics
+или ANSYS MAPDL), поиск оптимума выполняет один из встроенных алгоритмов.
 
 Source code of a coordination layer for parametric optimization of finite-element
-models. The forward problem is evaluated by an external commercial solver
+models. The forward problem is evaluated by an external solver
 (COMSOL Multiphysics or ANSYS MAPDL), while the search is performed by one of the
 built-in algorithms.
 
@@ -22,7 +22,8 @@ built-in algorithms.
 наборы параметров, и ищет набор, минимизирующий (или максимизирующий) значение,
 которое возвращает модель. Решатель и оптимизатор независимы: один и тот же алгоритм
 работает и с COMSOL, и с ANSYS, и с любой другой моделью, оформленной по тому же
-протоколу.
+протоколу. Данный репозиторий не имеет отношения к указанным пакетам. Вам потребуется 
+лицензия на соответствующий пакет для запуска оптимизации
 
 Поддерживаемые решатели:
 
@@ -32,15 +33,14 @@ built-in algorithms.
 | ANSYS | пакетный запуск `MAPDL -b` по APDL-скрипту | APDL-шаблон с параметрами в строках присваивания |
 
 Поддерживаемые методы оптимизации: генетический алгоритм, многоточечный градиентный
-поиск, гибрид «ГА + градиент», гибрид с суррогатной моделью (AI).
+поиск и гибрид «ГА + градиент».
 
 ## 2. Требования
 
-- **Ruby 3.0 или новее** (проверено на Ruby 4.0). Внешние библиотеки не нужны —
-  используются только модули стандартной библиотеки, устанавливать гемы не требуется.
+- **Ruby 3.0 или новее** (проверено на Ruby 4.0). Никаких сторонних гемов не требуется — только стандартная библиотека Ruby.
 - **COMSOL Multiphysics** — для COMSOL-решателя; команда `comsolbatch` должна быть
   доступна в `PATH`.
-- **ANSYS MAPDL** — для ANSYS-решателя; исполняемый файл `MAPDL*.exe` находится
+- **ANSYS MAPDL** — для ANSYS-решателя; исполняемый файл `MAPDL*.exe` ищется
   автоматически в `C:\Program Files\ANSYS Inc\<версия>\ansys\bin\winx64`.
 
 Проверка:
@@ -59,16 +59,20 @@ comsolbatch -version
 comsol_optimization.rb          точка входа для COMSOL
 ansys_optimization.rb           точка входа для ANSYS
 config_comsol_example.json      пример конфигурации COMSOL
-config_ansys_trimorph.json      пример конфигурации ANSYS (триморф)
+config_ansys_trimorph.json      пример конфигурации ANSYS
 src/
   cli_options.rb                разбор аргументов командной строки
   optimization_config.rb        чтение и проверка конфигурации
   solvers/                      решатели прямой задачи
   genetics/                     генетический алгоритм
-  optimization/                 градиентный поиск, гибриды, суррогат
+  optimization/                 градиентный поиск, гибрид ГА + градиент
   lhs.rb, problem.rb, runner.rb, simple_logger.rb, utils.rb
-data/ansys/Trimorph_M_H.inp     APDL-шаблон задачи-примера
+data/ansys/                     APDL-шаблоны задач (содержимое не коммитится)
+data/comsol/                    модели COMSOL (содержимое не коммитится)
 ```
+
+Пустые каталоги `data/ansys/` и `data/comsol/` держатся в репозитории через `.gitkeep`;
+сами шаблоны и модели проектные, поэтому они в `.gitignore`.
 
 Результаты и рабочие файлы создаются в каталоге `work_dir/` (в него же кладётся модель
 COMSOL).
@@ -80,6 +84,7 @@ COMSOL).
 1. Положите файл модели в `work_dir/`, например `work_dir/model.mph`.
 2. Убедитесь, что в модели есть метод (Method), который возвращает число — значение
    целевой функции. Имя метода указывается в конфигурации как `comsol.method_call`.
+   Документация по программированию методов в COMSOL 
 3. Отредактируйте `config_comsol_example.json`:
 
 ```json
@@ -99,7 +104,8 @@ ruby comsol_optimization.rb config_comsol_example.json
 
 ### ANSYS
 
-1. Возьмите APDL-шаблон `data/ansys/Trimorph_M_H.inp`. В нём имена параметров стоят в
+1. Подготовьте свой APDL-шаблон и положите его, например, в `data/ansys/`
+   (содержимое этого каталога в репозиторий не попадает). В нём имена параметров стоят в
    строках присваивания:
 
 ```apdl
@@ -108,8 +114,12 @@ HPLATE=2e-3       ! толщина металлической пластины
 LPIEZO2=100e-3    ! длина пьезокерамической пластины
 ```
 
-Эти имена должны совпадать с `parameters.names` в конфигурации. Решатель заменяет
+Эти имена должны совпадать с `parameters.names` в конфигурации. Для каждой прямой задачи пакет заменяет
 правую часть каждой такой строки значением из оптимизатора.
+
+Цель и ограничения задаются по меткам, которые скрипт печатает в файл результатов:
+`solver.ansys.objective.metric`, `objective.direction` и `objective.constraints`
+(см. §7). Метки можно называть по своему — переименуйте их и в APDL, и в конфигурации.
 
 2. Запустите:
 
@@ -132,7 +142,6 @@ ruby ansys_optimization.rb config_ansys_trimorph.json -g 2 -p 4
 ruby ansys_optimization.rb config_ansys_trimorph.json --method genetic
 ruby ansys_optimization.rb config_ansys_trimorph.json --method gradient
 ruby ansys_optimization.rb config_ansys_trimorph.json --method ga_gd
-ruby ansys_optimization.rb config_ansys_trimorph.json --method hybrid_ai
 ```
 
 То же самое через файл конфигурации:
@@ -146,21 +155,20 @@ ruby ansys_optimization.rb config_ansys_trimorph.json --method hybrid_ai
 | Генетический алгоритм | `genetic` | популяция, кроссовер, мутация, элитизм | универсальный выбор по умолчанию, устойчив к локальным минимумам |
 | Градиентный поиск | `gradient` | многоточечный покоординатный поиск: несколько случайных стартов и пробы по всем углам гиперпараллелепипеда | нужен быстрый локальный результат в гладкой задаче |
 | ГА + градиент | `ga_gd` | сначала ГА, затем уточнение найденной точки градиентным поиском | когда нужно и глобальное покрытие, и точность |
-| Гибрид с суррогатом | `hybrid_ai` | строит приближённую модель по уже посчитанным точкам и выбирает следующие точки по критерию ожидаемого улучшения | дорогая модель, мало допустимых запусков |
 
 Важно про стоимость: градиентный поиск в `N` параметрах оценивает `2^N` углов на
 каждую пробную точку. В пятимерной задаче это 32 расчёта на точку, поэтому при дорогой
-модели `genetic` или `hybrid_ai` экономнее.
+модели `genetic` экономнее.
 
 ### Параметры поиска
 
 ```bash
---generations N     # число поколений (для genetic, ga_gd, hybrid_ai)
+--generations N     # число поколений (для genetic, ga_gd)
                     # или итераций (для gradient)
 --population N      # размер популяции
 ```
 
-Для `gradient` и `hybrid_ai` число итераций берётся из того же ключа `--generations`.
+Для `gradient` число итераций берётся из того же ключа `--generations`.
 
 ## 6. Число потоков и параллельных процессов (ANSYS)
 
@@ -192,7 +200,7 @@ ruby ansys_optimization.rb config_ansys_trimorph.json --workers 8 --np 2
 эффективна внутренняя параллелизация решателя).
 
 Важно: **для COMSOL эти параметры не задаются**. `comsolbatch` запускает модель
-целиком, числом потоков управляет сама COMSOL (настройка Preferences → Multicore),
+целиком, числом потоков управляет сам COMSOL (настройка Preferences → Multicore),
 а оптимизатор вызывает её последовательно, точка за точкой.
 
 ## 7. Как прочитать результаты
@@ -207,73 +215,101 @@ ruby ansys_optimization.rb config_ansys_trimorph.json --workers 8 --np 2
   "method": "genetic",
   "parameters": { "names": ["HPIEZO", "..."], "mins": [...], "maxs": [...] },
   "total_evaluations": 1234,
+  "objective": {
+    "metric": "UZMAX",
+    "direction": "maximize",
+    "constraints": [ { "metric": "FR1", "bounds": [150.0, 1000.0], "penalty": 20.0 } ]
+  },
   "best": {
     "values": { "HPIEZO": 0.00217, "HPLATE": 0.00102, "LPIEZO2": 0.19775 },
     "fitness": -0.0026714,
-    "fr1": 155.39,
-    "uzmax": 0.0026714
+    "feasible": true,
+    "metrics": { "uzmax": 0.0026714, "fr1": 155.39 }
   },
   "best_fitness_history": [0.0009, 0.0012, "..."],
-  "evaluations": [ { "run_id": 1, "values": {...}, "fitness": -0.0005 }, "..." ]
+  "evaluations": [ { "run_id": 1, "values": {...}, "fitness": -0.0005, "metrics": {...} }, "..." ]
 }
 ```
 
 - `best.values` — искомые параметры;
 - `best.fitness` — значение критерия (всегда **минимизируется**, поэтому у задач на
   максимум оно отрицательное);
-- `best.fr1`, `best.uzmax` — физические величины, извлечённые из ответа модели
-  (для ANSYS; для COMSOL в `evaluations` есть только `fitness`);
+- `best.feasible` — выполнены ли все ограничения;
+- `best.metrics` — физические величины из ответа модели под теми именами, которые
+  объявлены в конфигурации (цель, ограничения и `solver.ansys.metrics`), в нижнем
+  регистре; для COMSOL здесь `null`;
 - `best_fitness_history` — лучшее значение по поколениям (кривая сходимости);
 - `evaluations` — журнал всех посчитанных точек.
 
 ### Журнал расчётов ANSYS
 
 Ключ `solver.ansys.metrics_csv` задаёт CSV, в который дописывается строка на каждый
-расчёт: значения параметров, `FR1`, `UZMAX`, вещественная и мнимая части, признак
-допустимости и итоговое значение критерия. Файл удобно открыть в Excel или pandas.
+расчёт: значения параметров, все объявленные метрики (цель, ограничения и
+`solver.ansys.metrics`), признак допустимости и итоговое значение критерия. Имена
+столбцов метрик берутся из конфигурации в нижнем регистре. Файл удобно открыть
+в Excel или pandas.
 
-### Критерий с ограничением (ANSYS)
+### Целевая функция и ограничения (ANSYS)
 
-Если задан `solver.ansys.objective.fr1_bounds = [lo, hi]`, критерий считается как
+Критерий задаётся секцией `solver.ansys.objective`:
+
+```json
+"objective": {
+  "metric": "UZMAX",
+  "direction": "maximize",
+  "constraints": [
+    { "metric": "FR1", "bounds": [150.0, 1000.0], "penalty": 20.0 }
+  ]
+}
+```
+
+`metric` — имя метрики, которую APDL печатает в файл результатов (`UZMAX`, `FR1`,
+`STRESS`, любое своё). `direction` — `maximize` (по умолчанию) или `minimize`.
+Без ограничений критерий равен `−метрика` (или `+метрика` при `minimize`).
+С каждым ограничением он делится на множитель:
 
 ```
-fitness = -|UZMAX| / (1 + penalty · violation)
-violation = max(0, (lo − FR1)/lo, (FR1 − hi)/hi)
+fitness = ±metric / Π (1 + penalty · violation)
+violation = max(0, (lo − value)/lo, (value − hi)/hi)
 ```
 
 Точки вне диапазона не отбрасываются, а плавно ухудшаются, поэтому поиск не теряет
-направление к допустимой области. Значение `penalty` задаётся ключом `fr1_penalty`.
-Чтобы отключить ограничение, уберите `fr1_bounds` из конфигурации.
+направление к допустимой области. Одну из границ можно опустить (`null`), чтобы
+ограничение было односторонним; `penalty: 0` показывает нарушение в `feasible`,
+не влияя на критерий. Чтобы отключить ограничения, задайте пустой массив
+`"constraints": []`.
 
 ## 8. Справочник командной строки
 
 ### COMSOL
 
 ```
-ruby comsol_optimization.rb [config.json] [опции]
-  -c, --config FILE        файл конфигурации
-  -m, --method METHOD      genetic | gradient | ga_gd | hybrid_ai
-  -g, --generations N      число поколений или итераций
-  -p, --population N       размер популяции
-  -o, --out FILE           файл результатов (JSON)
-  -h, --help               справка
+ruby comsol_optimization.rb [config.json] [options]
+    -c, --config FILE                configuration file (JSON)
+    -m, --method METHOD              optimization method: genetic, gradient, ga_gd
+    -g, --generations N              number of generations / search iterations
+    -p, --population N               population size
+    -o, --out FILE                   results file (JSON)
+    -h, --help                       show this help
 ```
 
 ### ANSYS
 
 ```
-ruby ansys_optimization.rb [config.json] [опции]
-  -c, --config FILE        файл конфигурации
-  -m, --method METHOD      genetic | gradient | ga_gd | hybrid_ai
-  -g, --generations N      число поколений или итераций
-  -p, --population N       размер популяции
-  -o, --out FILE           файл результатов (JSON)
-  -w, --workers N          число одновременных процессов MAPDL
-  -t, --np N               число потоков на процесс MAPDL (ключ -np)
-      --template FILE      APDL-шаблон (переопределяет конфигурацию)
-      --keep-artifacts     не удалять файлы расчёта (.rst, .full, .db, ...)
-  -h, --help               справка
+ruby ansys_optimization.rb [config.json] [options]
+    -c, --config FILE                configuration file (JSON)
+    -m, --method METHOD              optimization method: genetic, gradient, ga_gd
+    -g, --generations N              number of generations / search iterations
+    -p, --population N               population size
+    -o, --out FILE                   results file (JSON)
+    -w, --workers N                  number of concurrent MAPDL processes (default from the configuration)
+    -t, --np N                       threads per MAPDL process (the -np switch)
+        --template FILE              APDL task template (overrides the configuration)
+        --keep-artifacts             keep the solver files (.rst, .full, .db, ...)
+    -h, --help                       show this help
 ```
+
+Справка и все сообщения в консоли выводятся по-английски.
 
 Если файл конфигурации не указан, используется `config_comsol_example.json`
 (для COMSOL) или `config_ansys_trimorph.json` (для ANSYS).
@@ -284,7 +320,7 @@ ruby ansys_optimization.rb [config.json] [опции]
 
 | Ключ | Смысл |
 |---|---|
-| `method` | метод оптимизации: `genetic`, `gradient`, `ga_gd`, `hybrid_ai` |
+| `method` | метод оптимизации: `genetic`, `gradient`, `ga_gd` |
 | `max_generations` | число поколений (итераций поиска) |
 | `population_size` | размер популяции |
 | `crossover_prob`, `mutation_prob` | вероятности кроссовера и мутации (по умолчанию 0.8 и 0.1) |
@@ -321,8 +357,10 @@ ruby ansys_optimization.rb [config.json] [опции]
 | `ansys_exe` | путь к `MAPDL.exe` (по умолчанию ищется последняя установка) |
 | `license_file` | значение `ANSYSLMD_LICENSE_FILE` для запускаемых копий |
 | `result_file` | имя файла результатов, если его не удаётся определить из шаблона |
-| `objective.fr1_bounds` | допустимый диапазон первой резонансной частоты |
-| `objective.fr1_penalty` | вес штрафа за выход из диапазона |
+| `metrics` | дополнительные метрики для журнала и JSON (не влияют на критерий) |
+| `objective.metric` | метка метрики, которая служит критерием (по умолчанию `UZMAX`) |
+| `objective.direction` | `maximize` (по умолчанию) или `minimize` |
+| `objective.constraints[]` | ограничения: `{ "metric", "bounds": [lo, hi], "penalty" }` |
 
 ### output
 
@@ -337,26 +375,56 @@ ruby ansys_optimization.rb [config.json] [опции]
 2. Готовый входной файл записывается в отдельный каталог
    `work_root/slot_<i>/run_<id>/` и считается процессом `MAPDL.exe -b -np <np>`.
 3. Из каталога результата читается файл `<F_R>.res`, где `F_R` — имя, заданное в
-   шаблоне строкой `F_R='...'`. В нём ищутся строки `FR1=...` и `|UZMAX|=...`.
+   шаблоне строкой `F_R='...'`. Из него берутся все пары `МЕТКА= значение`
+   (в том числе вид `|МЕТКА|= значение`), а цель и ограничения выбираются по
+   именам меток из `solver.ansys.objective`.
 4. Тяжёлые файлы расчёта удаляются, строка метрик дописывается в `metrics_csv`.
 5. Батчи режутся на порции, неудачный расчёт повторяется один раз.
 
 Чтобы использовать свой APDL-скрипт, достаточно, чтобы он:
 
 - присваивал входным параметрам значения в строках вида `NAME=...` в начале файла;
-- печатал результаты в файл, имя которого задано переменной `F_R`, в формате
-  ` FR1= <число>` и ` |UZMAX|= <число>` (см. `data/ansys/Trimorph_M_H.inp`).
+- печатал результаты в файл, имя которого задано переменной `F_R`, строками вида
+  ` МЕТКА= <число>`; как называть метки — решаете вы, имена задаются в
+  `solver.ansys.objective.metric`, `objective.constraints[].metric` и
+  `solver.ansys.metrics`. Имена меток ищутся в файле результатов как есть
+  (регистр не важен), поэтому их достаточно один раз согласовать между APDL и
+  конфигурацией.
+
+Если метка не встречается в шаблоне, при старте выводится предупреждение, поэтому
+опечатку в конфигурации видно сразу. Метрики, которых нет в результате, делают
+расчёт неудачным, и в лог попадает их список вместе со списком найденных меток.
+
+Учтите: шаблон должен быть самодостаточным — в каталог расчёта копируется только
+сам входной файл, поэтому относительные `/INPUT`/`*USE` и импорт геометрии по
+относительному пути работать не будут.
+
+### Использование ИИ при настройке пакета
+
+Проще всего работать с этим пакетом вместе с ИИ-агентом так: дайте агенту APDL-скрипт
+и конфигурацию оптимизации, попросите подготовить новую версию скрипта с выбранными
+параметрами оптимизации и нужными выходными файлами, а затем — команду терминала
+для запуска оптимизации с соответствующей конфигурацией. Также стоит попросить
+агента подобрать конфигурацию CPU и объём памяти для процесса оптимизации. Агента
+можно попросить и проанализировать результаты, и предложить дальнейшие улучшения.
+
+В версии для COMSOL ближе всего к исходному коду файлы `.mph`: агента можно
+попросить изменить модель и выдать новый `.mph` с тем же именем метода, который
+возвращает значение для оценки fitness.
+Файлы MPHBIN нельзя использовать как исходный код, но с ними можно запускать
+оптимизацию при ручной настройке конфигурации.
 
 ## 11. Возможные проблемы
 
 | Симптом | Причина и решение |
 |---|---|
-| `не найден MAPDL.exe` | укажите путь в `solver.ansys.ansys_exe` или в переменной `ANSYS_MAPDL_EXE` |
+| `MAPDL.exe not found` | укажите путь в `solver.ansys.ansys_exe` или в переменной `ANSYS_MAPDL_EXE` |
 | `ANSYS LICENSE MANAGER ERROR: ... error:-97,121` | сервер лицензий недоступен; проверьте службу ANSYS License Manager и переменную `ANSYSLMD_LICENSE_FILE`, при необходимости задайте её в `solver.ansys.license_file` |
-| `в шаблоне ... не найдены параметры: ...` | имена в `parameters.names` не совпадают с именами в APDL-шаблоне |
-| `не удалось определить имя файла результатов (F_R)` | в шаблоне нет строки `F_R='...'`; задайте `solver.ansys.result_file` |
-| `расчёт не дал результата` | расчёт упал или превысил `timeout`; запустите с `--keep-artifacts` и посмотрите `run.out` |
-| COMSOL: `метод не найден` | проверьте `comsol.method_call` — имя должно совпадать с методом в модели |
+| `parameters not found in template ...` | имена в `parameters.names` не совпадают с именами в APDL-шаблоне |
+| `result is missing metrics ...` | метки в `objective.metric`/`constraints` не совпадают с тем, что печатает APDL; найденные метки перечислены в том же сообщении |
+| `could not determine the result file name (F_R)` | в шаблоне нет строки `F_R='...'`; задайте `solver.ansys.result_file` |
+| `run produced no result` | расчёт упал или превысил `timeout`; запустите с `--keep-artifacts` и посмотрите `run.out` |
+| COMSOL: `COMSOL model file not found` | проверьте `comsol.file` и `comsol.work_dir` — файла `.mph` нет по указанному пути |
 | COMSOL: пустой результат | метод модели не возвращает число, либо неверен `comsol.work_dir` |
 
 ---
@@ -378,7 +446,7 @@ Supported solvers:
 | ANSYS | batch launch of `MAPDL -b` with an APDL script | APDL template with parameters in assignment lines |
 
 Supported optimization methods: genetic algorithm, multi-start gradient search,
-GA + gradient hybrid, and surrogate-assisted (AI) hybrid.
+GA + gradient hybrid.
 
 ## 2. Requirements
 
@@ -410,10 +478,15 @@ src/
   optimization_config.rb        configuration loading and validation
   solvers/                      forward-problem solvers
   genetics/                     genetic algorithm
-  optimization/                 gradient search, hybrids, surrogate
+  optimization/                 gradient search, GA + gradient hybrid
   lhs.rb, problem.rb, runner.rb, simple_logger.rb, utils.rb
-data/ansys/Trimorph_M_H.inp     APDL template of the example problem
+data/ansys/                     APDL task templates (contents are not committed)
+data/comsol/                    COMSOL models (contents are not committed)
 ```
+
+The (otherwise empty) `data/ansys/` and `data/comsol/` folders are kept in the repository
+through `.gitkeep`; the templates and models themselves are project-specific and are
+listed in `.gitignore`.
 
 Results and working files are created under `work_dir/`; the COMSOL model is placed there
 as well.
@@ -444,7 +517,8 @@ ruby comsol_optimization.rb config_comsol_example.json
 
 ### ANSYS
 
-1. Start from the APDL template `data/ansys/Trimorph_M_H.inp`. Parameter names appear in
+1. Prepare your own APDL template and put it, for example, into `data/ansys/`
+   (the contents of that folder are not committed). Parameter names appear in
    assignment lines:
 
 ```apdl
@@ -455,6 +529,11 @@ LPIEZO2=100e-3    ! piezoelectric plate length
 
 These names must match `parameters.names` in the configuration. The solver replaces the
 right-hand side of every such line with the value proposed by the optimizer.
+
+The objective and the constraints are chosen by the labels the script prints into the
+result file: `solver.ansys.objective.metric`, `objective.direction` and
+`objective.constraints` (see §7). The labels are yours to name — rename them both in the
+APDL code and in the configuration.
 
 2. Run:
 
@@ -477,7 +556,6 @@ command-line value wins.
 ruby ansys_optimization.rb config_ansys_trimorph.json --method genetic
 ruby ansys_optimization.rb config_ansys_trimorph.json --method gradient
 ruby ansys_optimization.rb config_ansys_trimorph.json --method ga_gd
-ruby ansys_optimization.rb config_ansys_trimorph.json --method hybrid_ai
 ```
 
 The same through the configuration file:
@@ -491,20 +569,18 @@ The same through the configuration file:
 | Genetic algorithm | `genetic` | population, crossover, mutation, elitism | sensible default, robust against local minima |
 | Gradient search | `gradient` | multi-start coordinate search probing all corners of the hyper-rectangle | fast local refinement of a smooth problem |
 | GA + gradient | `ga_gd` | GA first, then gradient refinement from the best point | both global coverage and accuracy |
-| Surrogate hybrid | `hybrid_ai` | fits an approximate model to the evaluated points and selects the next batch by expected improvement | expensive models with a small evaluation budget |
 
 Cost note: gradient search evaluates `2^N` corners per probe point, i.e. 32 evaluations per
-point in five dimensions. For expensive models `genetic` or `hybrid_ai` is cheaper.
+point in five dimensions. For expensive models `genetic` is cheaper.
 
 ### Search parameters
 
 ```bash
---generations N     # generations (genetic, ga_gd, hybrid_ai) or iterations (gradient)
+--generations N     # generations (genetic, ga_gd) or iterations (gradient)
 --population N      # population size
 ```
 
-For `gradient` and `hybrid_ai` the iteration count is taken from the same
-`--generations` flag.
+For `gradient` the iteration count is taken from the same `--generations` flag.
 
 ## 6. Threads and parallel processes (ANSYS)
 
@@ -551,43 +627,67 @@ The path is set by `output.results_file`. On completion a JSON file is written:
   "method": "genetic",
   "parameters": { "names": ["HPIEZO", "..."], "mins": [...], "maxs": [...] },
   "total_evaluations": 1234,
+  "objective": {
+    "metric": "UZMAX",
+    "direction": "maximize",
+    "constraints": [ { "metric": "FR1", "bounds": [150.0, 1000.0], "penalty": 20.0 } ]
+  },
   "best": {
     "values": { "HPIEZO": 0.00217, "HPLATE": 0.00102, "LPIEZO2": 0.19775 },
     "fitness": -0.0026714,
-    "fr1": 155.39,
-    "uzmax": 0.0026714
+    "feasible": true,
+    "metrics": { "uzmax": 0.0026714, "fr1": 155.39 }
   },
   "best_fitness_history": [0.0009, 0.0012, "..."],
-  "evaluations": [ { "run_id": 1, "values": {...}, "fitness": -0.0005 }, "..." ]
+  "evaluations": [ { "run_id": 1, "values": {...}, "fitness": -0.0005, "metrics": {...} }, "..." ]
 }
 ```
 
 - `best.values` — the optimized parameters;
 - `best.fitness` — the objective value (always **minimized**, hence negative for
   maximization problems);
-- `best.fr1`, `best.uzmax` — physical quantities extracted from the model response
-  (ANSYS only; for COMSOL the `evaluations` entries contain `fitness` only);
+- `best.feasible` — whether every constraint holds;
+- `best.metrics` — physical quantities from the model response under the labels declared
+  in the configuration (objective, constraints and `solver.ansys.metrics`), lowercased;
+  `null` for COMSOL;
 - `best_fitness_history` — best value per generation (convergence curve);
 - `evaluations` — log of every evaluated point.
 
 ### ANSYS evaluation log
 
 `solver.ansys.metrics_csv` points to a CSV where one row per evaluation is appended:
-parameter values, `FR1`, `UZMAX`, real and imaginary parts, feasibility flag and the
-objective value. It opens directly in Excel or pandas.
+parameter values, every declared metric (objective, constraints and
+`solver.ansys.metrics`), the feasibility flag and the objective value. Metric columns use
+the configured labels in lower case. It opens directly in Excel or pandas.
 
-### Constrained objective (ANSYS)
+### Objective and constraints (ANSYS)
 
-With `solver.ansys.objective.fr1_bounds = [lo, hi]` the objective becomes
+The objective is set by `solver.ansys.objective`:
+
+```json
+"objective": {
+  "metric": "UZMAX",
+  "direction": "maximize",
+  "constraints": [
+    { "metric": "FR1", "bounds": [150.0, 1000.0], "penalty": 20.0 }
+  ]
+}
+```
+
+`metric` is the label the APDL code prints into the result file (`UZMAX`, `FR1`,
+`STRESS`, anything you like). `direction` is `maximize` (default) or `minimize`.
+Without constraints the objective is `−metric` (or `+metric` for `minimize`).
+Every constraint divides it by one more factor:
 
 ```
-fitness = -|UZMAX| / (1 + penalty · violation)
-violation = max(0, (lo − FR1)/lo, (FR1 − hi)/hi)
+fitness = ±metric / Π (1 + penalty · violation)
+violation = max(0, (lo − value)/lo, (value − hi)/hi)
 ```
 
 Out-of-range points are not discarded but smoothly penalized, so the search keeps heading
-towards the feasible region. The weight is set by `fr1_penalty`. Remove `fr1_bounds` to
-disable the constraint.
+towards the feasible region. Either bound may be `null` for a one-sided constraint;
+`penalty: 0` reports the violation through `feasible` without affecting the objective.
+Use `"constraints": []` to disable them.
 
 ## 8. Command-line reference
 
@@ -595,29 +695,31 @@ disable the constraint.
 
 ```
 ruby comsol_optimization.rb [config.json] [options]
-  -c, --config FILE        configuration file
-  -m, --method METHOD      genetic | gradient | ga_gd | hybrid_ai
-  -g, --generations N      number of generations or iterations
-  -p, --population N       population size
-  -o, --out FILE           results file (JSON)
-  -h, --help               show help
+    -c, --config FILE                configuration file (JSON)
+    -m, --method METHOD              optimization method: genetic, gradient, ga_gd
+    -g, --generations N              number of generations / search iterations
+    -p, --population N               population size
+    -o, --out FILE                   results file (JSON)
+    -h, --help                       show this help
 ```
 
 ### ANSYS
 
 ```
 ruby ansys_optimization.rb [config.json] [options]
-  -c, --config FILE        configuration file
-  -m, --method METHOD      genetic | gradient | ga_gd | hybrid_ai
-  -g, --generations N      number of generations or iterations
-  -p, --population N       population size
-  -o, --out FILE           results file (JSON)
-  -w, --workers N          number of simultaneous MAPDL processes
-  -t, --np N               threads per MAPDL process (the -np flag)
-      --template FILE      APDL template (overrides the configuration)
-      --keep-artifacts     keep solver output files (.rst, .full, .db, ...)
-  -h, --help               show help
+    -c, --config FILE                configuration file (JSON)
+    -m, --method METHOD              optimization method: genetic, gradient, ga_gd
+    -g, --generations N              number of generations / search iterations
+    -p, --population N               population size
+    -o, --out FILE                   results file (JSON)
+    -w, --workers N                  number of concurrent MAPDL processes (default from the configuration)
+    -t, --np N                       threads per MAPDL process (the -np switch)
+        --template FILE              APDL task template (overrides the configuration)
+        --keep-artifacts             keep the solver files (.rst, .full, .db, ...)
+    -h, --help                       show this help
 ```
+
+All console output — help included — is in English.
 
 When no configuration file is given, `config_comsol_example.json` (COMSOL) or
 `config_ansys_trimorph.json` (ANSYS) is used.
@@ -628,7 +730,7 @@ When no configuration file is given, `config_comsol_example.json` (COMSOL) or
 
 | Key | Meaning |
 |---|---|
-| `method` | optimization method: `genetic`, `gradient`, `ga_gd`, `hybrid_ai` |
+| `method` | optimization method: `genetic`, `gradient`, `ga_gd` |
 | `max_generations` | number of generations (search iterations) |
 | `population_size` | population size |
 | `crossover_prob`, `mutation_prob` | crossover and mutation probabilities (defaults 0.8 and 0.1) |
@@ -665,8 +767,10 @@ When no configuration file is given, `config_comsol_example.json` (COMSOL) or
 | `ansys_exe` | path to `MAPDL.exe` (newest installation is detected by default) |
 | `license_file` | `ANSYSLMD_LICENSE_FILE` value for the launched copies |
 | `result_file` | result file name when it cannot be derived from the template |
-| `objective.fr1_bounds` | admissible first-resonance range |
-| `objective.fr1_penalty` | penalty weight for leaving the range |
+| `metrics` | extra metrics for the log and the JSON (they do not affect the objective) |
+| `objective.metric` | label of the metric used as the objective (default `UZMAX`) |
+| `objective.direction` | `maximize` (default) or `minimize` |
+| `objective.constraints[]` | constraints: `{ "metric", "bounds": [lo, hi], "penalty" }` |
 
 ### output
 
@@ -681,24 +785,45 @@ When no configuration file is given, `config_comsol_example.json` (COMSOL) or
 2. The prepared input file is written to a dedicated directory
    `work_root/slot_<i>/run_<id>/` and evaluated by `MAPDL.exe -b -np <np>`.
 3. The result file `<F_R>.res` is read, where `F_R` is the name declared in the template
-   as `F_R='...'`. The solver looks for `FR1=...` and `|UZMAX|=...` lines.
+   as `F_R='...'`. Every `LABEL= value` pair is parsed (including the `|LABEL|= value`
+   form), and the objective and constraints pick their labels from
+   `solver.ansys.objective`.
 4. Heavy solver files are removed and a metrics row is appended to `metrics_csv`.
 5. Batches are split into chunks; a failed evaluation is retried once.
 
 To use your own APDL script, it only has to:
 
 - assign the input parameters in `NAME=...` lines near the top of the file;
-- print the results into the file named by `F_R` as ` FR1= <number>` and
-  ` |UZMAX|= <number>` (see `data/ansys/Trimorph_M_H.inp`).
+- print the results into the file named by `F_R` as ` LABEL= <number>` lines; the labels
+  are yours to choose and are declared in `solver.ansys.objective.metric`,
+  `objective.constraints[].metric` and `solver.ansys.metrics`. Labels are matched
+  case-insensitively, so they only have to be agreed once between the APDL code and the
+  configuration.
 
-## 11. Troubleshooting
+A label that never appears in the template produces a warning at startup, so a typo in
+the configuration surfaces immediately. A metric missing from the result makes the
+evaluation fail, and the log lists the missing labels together with the ones it did find.
+
+Note that the template must be self-contained: only the input file itself is copied into
+the run directory, so relative `/INPUT`/`*USE` and geometry imports by relative path do
+not work.
+
+## 11. AI Integration
+
+The easiest way to use this package with AI coding agent is to provide APDL script and the optimization configuration to the agent, and ask it to generate new version of the script with selected parameters to optimize and files to be generated, and after that to provide a terminal command to run the optimization with corresponding configuration. It is also worth to ask your agent to determine CPU configuration and memory requirements for the optimization process. The agent can also be asked to analyze the results and provide suggestions for further optimization.
+
+For COMSOL version, the .mph files are the closest to the source code, and the agent can be asked to modify the model and provide a new .mph file with the same method name that returns a result for fitness evaluation. 
+MPHBIN files cannot be used a source code, but they can be used to run the optimization process with the manual configuration.
+
+## 12. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| `не найден MAPDL.exe` | set `solver.ansys.ansys_exe` or the `ANSYS_MAPDL_EXE` environment variable |
+| `MAPDL.exe not found` | set `solver.ansys.ansys_exe` or the `ANSYS_MAPDL_EXE` environment variable |
 | `ANSYS LICENSE MANAGER ERROR: ... error:-97,121` | license server unavailable; check the ANSYS License Manager service and `ANSYSLMD_LICENSE_FILE`, or set it through `solver.ansys.license_file` |
-| `в шаблоне ... не найдены параметры: ...` | `parameters.names` do not match the names in the APDL template |
-| `не удалось определить имя файла результатов (F_R)` | the template has no `F_R='...'` line; set `solver.ansys.result_file` |
-| `расчёт не дал результата` | the run failed or hit `timeout`; rerun with `--keep-artifacts` and inspect `run.out` |
-| COMSOL: `метод не найден` | check `comsol.method_call`, it must match a method in the model |
+| `parameters not found in template ...` | `parameters.names` do not match the names in the APDL template |
+| `result is missing metrics ...` | the labels in `objective.metric`/`constraints` do not match what the APDL prints; the labels it did find are listed in the same message |
+| `could not determine the result file name (F_R)` | the template has no `F_R='...'` line; set `solver.ansys.result_file` |
+| `run produced no result` | the run failed or hit `timeout`; rerun with `--keep-artifacts` and inspect `run.out` |
+| COMSOL: `COMSOL model file not found` | check `comsol.file` and `comsol.work_dir`, there is no `.mph` file at that path |
 | COMSOL: empty result | the model method does not return a number, or `comsol.work_dir` is wrong |
